@@ -4,7 +4,12 @@ from __future__ import annotations
 
 import asyncio
 
-from aiotripsy import TripsyAuthenticationError, TripsyClient, TripsyError
+from aiotripsy import (
+    TripsyAuthenticationError,
+    TripsyClient,
+    TripsyError,
+    TripsyRateLimitError,
+)
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
@@ -53,6 +58,10 @@ class TripsyCoordinator(DataUpdateCoordinator[TripsyData]):
                 data.activities.extend(activities)
         except TripsyAuthenticationError as err:
             raise ConfigEntryAuthFailed("Tripsy rejected the sign-in") from err
+        except TripsyRateLimitError as err:
+            raise UpdateFailed(
+                f"Tripsy is rate limiting requests: {err}", retry_after=err.retry_after
+            ) from err
         except TripsyError as err:
             raise UpdateFailed(f"Could not update from Tripsy: {err}") from err
 

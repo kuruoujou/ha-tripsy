@@ -9,7 +9,7 @@ import pytest
 from freezegun.api import FrozenDateTimeFactory
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.core import HomeAssistant
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant_custom_component.common import MockConfigEntry, async_fire_time_changed
 from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMocker
 
 from custom_components.tripsy.const import DOMAIN
@@ -153,3 +153,44 @@ async def test_refresh_without_access_token_retries_later(
 
 async def test_implementation_is_named_tripsy(hass: HomeAssistant) -> None:
     assert async_get_implementation(hass).name == "Tripsy"
+
+
+async def test_rate_limit_waits_as_long_as_tripsy_asks(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+    frozen_now: FrozenDateTimeFactory,
+) -> None:
+    coordinator = setup_integration.runtime_data
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(
+        f"{API_URL}/v2/trips", params={"page": "1"}, status=429, headers={"Retry-After": "7200"}
+    )
+
+    await coordinator.async_refresh()
+    assert coordinator.last_update_success is False
+
+    # Normal polling would retry within the hour; Tripsy asked for two.
+    frozen_now.tick(timedelta(minutes=90))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert aioclient_mock.call_count == 1
+
+    frozen_now.tick(timedelta(minutes=31))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert aioclient_mock.call_count == 2
+
+
+async def test_refresh_timeout_retries_later(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, frozen_now: FrozenDateTimeFactory
+) -> None:
+    # Home Assistant leaves a bare TimeoutError from the token request unmapped,
+    # and aiotripsy passes token errors through unchanged.
+    aioclient_mock.post(TOKEN_URL, exc=TimeoutError())
+    entry = mock_config_entry(expires_at=time.time() - 60)
+    entry.add_to_hass(hass)
+
+    await hass.config_entries.async_setup(entry.entry_id)
+
+    assert entry.state is ConfigEntryState.SETUP_RETRY

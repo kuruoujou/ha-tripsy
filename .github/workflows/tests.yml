@@ -13,10 +13,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       # Until aiotripsy is on PyPI, pyproject.toml points at a sibling checkout.
+      # While aiotripsy is private, this needs a read-only deploy key for it.
       - uses: actions/checkout@v4
         with:
           repository: kuruoujou/aiotripsy
           path: aiotripsy
+          ssh-key: ${{ secrets.AIOTRIPSY_DEPLOY_KEY }}
       - run: mv aiotripsy ../aiotripsy
       - uses: astral-sh/setup-uv@v6
       - run: uv python install 3.14

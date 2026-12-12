@@ -1,0 +1,17 @@
+{
+  "count": 2,
+  "next": null,
+  "previous": null,
+  "results": [
+    {
+      "id": 701, "trip": 42, "hidden": false, "name": "Colosseum Tour", "activity_type": "tour",
+      "starts_at": "2026-06-03T09:00:00Z", "ends_at": "2026-06-03T11:00:00Z", "timezone": "Europe/Rome",
+      "all_day": false, "address": "Piazza del Colosseo"
+    },
+    {
+      "id": 702, "trip": 42, "hidden": false, "name": "Vatican Museums", "activity_type": "museum",
+      "starts_at": "2026-06-04T22:00:00Z", "ends_at": "2026-06-05T21:59:00Z", "timezone": "Europe/Rome",
+      "all_day": true
+    }
+  ]
+}

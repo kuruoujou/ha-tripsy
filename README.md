@@ -1,0 +1,55 @@
+# Tripsy for Home Assistant
+
+Brings your [Tripsy](https://tripsy.app) itinerary into Home Assistant as a calendar and a few sensors, so automations can react to travel: turn on vacation mode while you're away, or get a reminder on the morning of a flight.
+
+> Unofficial. This project is not affiliated with or endorsed by Tripsy.
+
+## What you get
+
+| Entity | State | Useful attributes |
+| --- | --- | --- |
+| `calendar.tripsy` | On during an event | Trips (all-day), flights and other legs, stays, activities |
+| `binary_sensor.tripsy_traveling` | On on any day of a trip | |
+| `binary_sensor.tripsy_departure_today` | On if a leg departs today | |
+| `sensor.tripsy_current_trip` | Trip name | `start_date`, `end_date`, `timezone` |
+| `sensor.tripsy_next_trip` | Trip name | `start_date`, `end_date`, `timezone` |
+| `sensor.tripsy_next_departure` | Departure time | `number`, `carrier`, `origin`, `destination`, `terminal`, `gate`, `seat`, `local_time`, `trip` |
+| `sensor.tripsy_next_arrival` | Arrival time | `number`, `origin`, `destination`, `terminal`, `gate`, `local_time`, `trip` |
+| `sensor.tripsy_current_stay` | Hotel or rental name | `check_in`, `check_out`, `address`, `trip` |
+
+"Today" means the local day in Home Assistant's time zone. The calendar shows every dated trip. Legs, stays and activities appear for trips that ended yesterday or later and start within 60 days.
+
+## Installation
+
+1. In HACS, add this repository as a custom repository of type **Integration**.
+2. Install **Tripsy** and restart Home Assistant.
+3. Go to **Settings → Devices & services → Add integration → Tripsy** and sign in on Tripsy's page.
+
+There are no client IDs or API keys to set up. On the first sign-in, your Home Assistant registers its own OAuth client with Tripsy, using Tripsy's open client registration.
+
+## How it works
+
+- **Read-only.** The integration never changes your trips.
+- **Polling.** Tripsy has no push updates, so the integration polls:
+  - every 5 minutes from 24 hours before a departure until arrival
+  - every 30 minutes while a trip is in range
+  - hourly otherwise
+
+  States such as "next departure" also move on by themselves between polls.
+- **Privacy.** Reservation codes are never exposed as attributes. Diagnostics downloads leave out tokens, your name, addresses, coordinates, phone numbers, seat numbers and descriptions.
+
+## Limitations
+
+- Tripsy's API has no live flight status, so gate and terminal are whatever is saved in Tripsy.
+- Trips without dates don't appear.
+- Shared trips appear whether or not you are travelling on them.
+
+## Development
+
+```bash
+uv sync          # needs ../aiotripsy until it is published on PyPI
+uv run pytest
+uv run ruff check . && uv run mypy custom_components tests
+```
+
+The API client lives in [aiotripsy](https://github.com/kuruoujou/aiotripsy).

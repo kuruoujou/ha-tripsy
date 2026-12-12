@@ -1,0 +1,27 @@
+name: Tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # Until aiotripsy is on PyPI, pyproject.toml points at a sibling checkout.
+      - uses: actions/checkout@v4
+        with:
+          repository: kuruoujou/aiotripsy
+          path: aiotripsy
+      - run: mv aiotripsy ../aiotripsy
+      - uses: astral-sh/setup-uv@v6
+      - run: uv python install 3.14
+      - run: uv sync
+      - run: uv run ruff format --check .
+      - run: uv run ruff check .
+      - run: uv run mypy custom_components tests
+      - run: uv run pytest --cov=custom_components/tripsy --cov-fail-under=95

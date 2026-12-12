@@ -1,0 +1,12 @@
+{
+  "count": 1,
+  "next": null,
+  "previous": null,
+  "results": [
+    {
+      "id": 601, "trip": 41, "hidden": false, "name": "Harbor Hotel", "address": "1 Harbor St, Boston",
+      "starts_at": "2026-05-30T19:00:00Z", "ends_at": "2026-05-31T20:00:00Z", "timezone": "America/New_York",
+      "latitude": 42.35, "longitude": -71.05, "phone": "+1 555 0100", "provider_reservation_code": "SECRET2"
+    }
+  ]
+}

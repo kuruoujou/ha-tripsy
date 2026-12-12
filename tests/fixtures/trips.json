@@ -1,0 +1,11 @@
+{
+  "count": 4,
+  "next": null,
+  "previous": null,
+  "results": [
+    {"id": 40, "name": "Ski week", "timezone": "America/Denver", "hidden": false, "has_dates": true, "starts_at": "2026-01-01", "ends_at": "2026-01-05"},
+    {"id": 41, "name": "Boston", "timezone": "America/New_York", "hidden": false, "has_dates": true, "starts_at": "2026-05-30", "ends_at": "2026-05-31"},
+    {"id": 42, "name": "Italy", "timezone": "Europe/Rome", "hidden": false, "has_dates": true, "starts_at": "2026-06-01", "ends_at": "2026-06-15"},
+    {"id": 50, "name": "Someday", "hidden": false, "has_dates": false, "starts_at": "2026-06-01", "ends_at": "2026-06-02"}
+  ]
+}

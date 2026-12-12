@@ -1,0 +1,22 @@
+{
+  "count": 2,
+  "next": null,
+  "previous": null,
+  "results": [
+    {
+      "id": 501, "trip": 42, "hidden": false, "name": "Flight to Rome", "transportation_type": "airplane",
+      "company": "ITA Airways", "transport_number": "AZ609", "seat_number": "23A",
+      "departure_description": "JFK", "departure_at": "2026-05-31T22:30:00Z", "departure_timezone": "America/New_York",
+      "departure_terminal": "1", "departure_gate": "B22",
+      "arrival_description": "FCO", "arrival_at": "2026-06-01T10:30:00Z", "arrival_timezone": "Europe/Rome",
+      "arrival_terminal": "3", "arrival_gate": null,
+      "provider_reservation_code": "SECRET1"
+    },
+    {
+      "id": 502, "trip": 42, "hidden": false, "name": "Train to Florence", "transportation_type": "train",
+      "company": "Trenitalia", "transport_number": "FR9521",
+      "departure_description": "Roma Termini", "departure_at": "2026-06-06T08:00:00Z", "departure_timezone": "Europe/Rome",
+      "arrival_description": "Firenze SMN", "arrival_at": "2026-06-06T09:30:00Z", "arrival_timezone": "Europe/Rome"
+    }
+  ]
+}

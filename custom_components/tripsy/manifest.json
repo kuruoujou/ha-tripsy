@@ -1,0 +1,13 @@
+{
+  "domain": "tripsy",
+  "name": "Tripsy",
+  "codeowners": ["@kuruoujou"],
+  "config_flow": true,
+  "dependencies": ["auth"],
+  "documentation": "https://github.com/kuruoujou/ha-tripsy",
+  "integration_type": "service",
+  "iot_class": "cloud_polling",
+  "issue_tracker": "https://github.com/kuruoujou/ha-tripsy/issues",
+  "requirements": ["aiotripsy==0.1.0"],
+  "version": "0.1.0"
+}

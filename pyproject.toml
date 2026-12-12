@@ -1,0 +1,37 @@
+[project]
+name = "ha-tripsy"
+version = "0.1.0"
+description = "Home Assistant integration for Tripsy (development environment)"
+requires-python = ">=3.14"
+license = "MIT"
+
+[dependency-groups]
+dev = [
+    "aiotripsy",
+    "pytest-homeassistant-custom-component",
+    "ruff",
+    "mypy",
+]
+
+[tool.uv]
+package = false
+
+[tool.uv.sources]
+aiotripsy = { path = "../aiotripsy", editable = true }
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+
+[tool.ruff]
+target-version = "py314"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM", "ASYNC", "RUF", "PT"]
+
+[tool.mypy]
+python_version = "3.14"
+strict = true
+ignore_missing_imports = true

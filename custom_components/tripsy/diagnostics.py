@@ -16,7 +16,7 @@ from homeassistant.components.diagnostics import REDACTED, async_redact_data
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
-from .coordinator import Failure, TripsyConfigEntry
+from .coordinator import Failure, FailureKey, TripsyConfigEntry
 
 ENTRY_TO_REDACT = {"token", "title", "unique_id"}
 
@@ -42,7 +42,7 @@ def _redact_item(item: Any) -> dict[str, Any]:
     }
 
 
-def _failing_trips(failures: dict[tuple[int, str], Failure]) -> dict[str, dict[str, Any]]:
+def _failing_trips(failures: dict[FailureKey, Failure]) -> dict[str, dict[str, Any]]:
     result: dict[str, dict[str, Any]] = {}
     for (trip_id, kind), failure in sorted(failures.items()):
         result.setdefault(str(trip_id), {})[kind] = {

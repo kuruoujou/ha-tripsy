@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Generator
 from typing import Any
 from unittest.mock import AsyncMock, patch
@@ -252,3 +253,37 @@ async def test_reauth_with_another_account_aborts(
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "wrong_account"
     assert entry.data["token"]["access_token"] == "old-access"
+
+
+async def test_profile_errors_are_logged_without_tripsy_data(
+    hass: HomeAssistant,
+    hass_client_no_auth: ClientSessionGenerator,
+    aioclient_mock: AiohttpClientMocker,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # A parse error quotes the value it couldn't read, here the user's email.
+    caplog.set_level(logging.DEBUG)
+    mock_registration(aioclient_mock)
+    mock_token(aioclient_mock)
+    aioclient_mock.get(API_ME_URL, json={**USER_JSON, "id": {"email": "jane@example.com"}})
+
+    result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+    await start_and_authorize(hass, hass_client_no_auth, result)
+    result = await hass.config_entries.flow.async_configure(result["flow_id"])
+
+    assert result["reason"] == "cannot_connect"
+    assert "Could not read the Tripsy profile (TripsyResponseError, field User.id)" in caplog.text
+    assert "jane@example.com" not in caplog.text
+
+
+async def test_registration_errors_are_logged_without_the_reply(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    aioclient_mock.post(REGISTER_URL, status=400, json={"error": "SENTINEL-reply"})
+
+    result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+
+    assert result["reason"] == "cannot_connect"
+    assert "Could not register an OAuth client with Tripsy (" in caplog.text
+    assert "SENTINEL-reply" not in caplog.text

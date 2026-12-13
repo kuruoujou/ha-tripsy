@@ -13,6 +13,7 @@ from homeassistant.helpers.config_entry_oauth2_flow import AbstractOAuth2FlowHan
 
 from .api import AccessTokenAuth
 from .const import DOMAIN, LOGGER
+from .errors import describe
 from .oauth import async_ensure_implementation
 
 
@@ -38,7 +39,7 @@ class TripsyFlowHandler(AbstractOAuth2FlowHandler, domain=DOMAIN):
         try:
             return await super().async_step_auth(user_input)
         except TripsyError as err:
-            LOGGER.error("Could not register an OAuth client with Tripsy: %s", err)
+            LOGGER.error("Could not register an OAuth client with Tripsy (%s)", describe(err))
             return self.async_abort(reason="cannot_connect")
 
     async def async_step_reauth(self, entry_data: Mapping[str, Any]) -> ConfigFlowResult:
@@ -61,7 +62,7 @@ class TripsyFlowHandler(AbstractOAuth2FlowHandler, domain=DOMAIN):
         try:
             user = await client.async_get_me()
         except TripsyError as err:
-            LOGGER.error("Could not read the Tripsy profile: %s", err)
+            LOGGER.error("Could not read the Tripsy profile (%s)", describe(err))
             return self.async_abort(reason="cannot_connect")
 
         await self.async_set_unique_id(str(user.id))

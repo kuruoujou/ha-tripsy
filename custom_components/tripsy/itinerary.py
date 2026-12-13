@@ -58,10 +58,6 @@ class TripsyData:
         items: tuple[Any, ...] = getattr(self, kind)
         return tuple(item for item in items if item.trip == trip_id)
 
-    def unfinished_trip_ids(self, now: datetime) -> set[int]:
-        """Return trips with a visible leg or stay that has not ended by ``now``."""
-        return unfinished_trip_ids(self.transportations, self.hostings, now)
-
 
 def unfinished_trip_ids(
     legs: Iterable[Transportation], stays: Iterable[Hosting], now: datetime
@@ -69,8 +65,8 @@ def unfinished_trip_ids(
     """Return trips with a visible leg or stay that has not ended by ``now``."""
     leg_trips = (
         leg.trip
-        for leg in legs
-        if not leg.hidden and _ends_after(leg.arrival_at or leg.departure_at, now)
+        for leg in _visible_legs(legs)
+        if _ends_after(leg.arrival_at or leg.departure_at, now)
     )
     stay_trips = (stay.trip for stay in stays if not stay.hidden and _ends_after(stay.ends_at, now))
     return {trip_id for trip_id in (*leg_trips, *stay_trips) if trip_id is not None}
@@ -124,15 +120,15 @@ def trips_to_sync(
     ]
 
 
-def _visible_legs(data: TripsyData) -> list[Transportation]:
-    return [leg for leg in data.transportations if not leg.hidden]
+def _visible_legs(legs: Iterable[Transportation]) -> list[Transportation]:
+    return [leg for leg in legs if not leg.hidden]
 
 
 def next_departure(data: TripsyData, now: datetime) -> Transportation | None:
     """Return the leg with the earliest departure still in the future."""
     upcoming = [
         leg
-        for leg in _visible_legs(data)
+        for leg in _visible_legs(data.transportations)
         if leg.departure_at is not None and leg.departure_at > now
     ]
     return min(upcoming, key=lambda leg: (leg.departure_at, leg.id), default=None)
@@ -141,7 +137,9 @@ def next_departure(data: TripsyData, now: datetime) -> Transportation | None:
 def next_arrival(data: TripsyData, now: datetime) -> Transportation | None:
     """Return the leg with the earliest arrival still in the future, including one under way."""
     upcoming = [
-        leg for leg in _visible_legs(data) if leg.arrival_at is not None and leg.arrival_at > now
+        leg
+        for leg in _visible_legs(data.transportations)
+        if leg.arrival_at is not None and leg.arrival_at > now
     ]
     return min(upcoming, key=lambda leg: (leg.arrival_at, leg.id), default=None)
 
@@ -150,7 +148,7 @@ def departure_today(data: TripsyData, now: datetime) -> bool:
     """Return True if any leg departs on today's local calendar day."""
     return any(
         leg.departure_at.astimezone(now.tzinfo).date() == now.date()
-        for leg in _visible_legs(data)
+        for leg in _visible_legs(data.transportations)
         if leg.departure_at is not None
     )
 
@@ -169,7 +167,7 @@ def current_stay(data: TripsyData, now: datetime) -> Hosting | None:
 
 
 def next_poll_interval(
-    data: TripsyData, now: datetime, remembered: Iterable[object] = ()
+    data: TripsyData, now: datetime, *, remembered: Iterable[object]
 ) -> timedelta:
     """Poll faster around departures and slower when nothing is coming up.
 
@@ -177,9 +175,9 @@ def next_poll_interval(
     of a part of a trip that keeps failing to update. They count as they do when
     choosing the trips to sync, so the next poll comes as soon as it should.
     """
-    legs, stays = known_legs_and_stays(data, remembered)
-    for leg in legs:
-        if leg.hidden or leg.departure_at is None:
+    legs, stays = known_legs_and_stays(data, remembered=remembered)
+    for leg in _visible_legs(legs):
+        if leg.departure_at is None:
             continue
         departs_soon = now <= leg.departure_at <= now + FAST_POLL_WINDOW
         in_transit = (
@@ -194,7 +192,7 @@ def next_poll_interval(
 
 
 def known_legs_and_stays(
-    data: TripsyData | None, remembered: Iterable[object] = ()
+    data: TripsyData | None, *, remembered: Iterable[object]
 ) -> tuple[list[Transportation], list[Hosting]]:
     """Return the legs and stays in ``data`` together with those in ``remembered``."""
     items = [*remembered]

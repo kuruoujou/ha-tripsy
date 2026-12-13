@@ -12,11 +12,13 @@ from custom_components.tripsy.itinerary import (
     current_stay,
     current_trip,
     departure_today,
+    known_legs_and_stays,
     next_arrival,
     next_departure,
     next_poll_interval,
     next_trip,
     trips_to_sync,
+    unfinished_trip_ids,
 )
 
 NY = ZoneInfo("America/New_York")
@@ -29,6 +31,10 @@ def trip(trip_id: int, start: date | None, end: date | None, **kw: object) -> Tr
 
 def leg(leg_id: int, dep: datetime | None, arr: datetime | None, **kw: object) -> Transportation:
     return Transportation(id=leg_id, trip=1, departure_at=dep, arrival_at=arr, **kw)  # type: ignore[arg-type]
+
+
+def unfinished(snapshot: TripsyData) -> set[int]:
+    return unfinished_trip_ids(*known_legs_and_stays(snapshot, remembered=()), NOW)
 
 
 def data(
@@ -124,8 +130,8 @@ def test_trip_with_a_leg_still_under_way_stays_synced_past_its_dates() -> None:
     previous = data([ended], [delayed])
 
     assert trips_to_sync([ended], NOW) == []
-    assert trips_to_sync([ended], NOW, previous.unfinished_trip_ids(NOW)) == [ended]
-    assert next_poll_interval(previous, NOW) == timedelta(minutes=5)
+    assert trips_to_sync([ended], NOW, unfinished(previous)) == [ended]
+    assert next_poll_interval(previous, NOW, remembered=()) == timedelta(minutes=5)
 
 
 def test_trip_with_a_stay_still_under_way_stays_synced_past_its_dates() -> None:
@@ -136,8 +142,8 @@ def test_trip_with_a_stay_still_under_way_stays_synced_past_its_dates() -> None:
 
     previous = data([ended], stays=[stay])
 
-    assert trips_to_sync([ended], NOW, previous.unfinished_trip_ids(NOW)) == [ended]
-    assert next_poll_interval(previous, NOW) == timedelta(minutes=30)
+    assert trips_to_sync([ended], NOW, unfinished(previous)) == [ended]
+    assert next_poll_interval(previous, NOW, remembered=()) == timedelta(minutes=30)
 
 
 def test_finished_items_and_hidden_trips_are_not_kept_synced() -> None:
@@ -150,7 +156,7 @@ def test_finished_items_and_hidden_trips_are_not_kept_synced() -> None:
 
     previous = data([ended, hidden], [landed, hidden_leg, no_times], [stay])
 
-    assert trips_to_sync([ended, hidden], NOW, previous.unfinished_trip_ids(NOW)) == []
+    assert trips_to_sync([ended, hidden], NOW, unfinished(previous)) == []
 
 
 def test_trip_name_lookup() -> None:
@@ -219,7 +225,7 @@ def test_poll_every_five_minutes_within_a_day_of_departure() -> None:
     soon = leg(1, NOW + timedelta(hours=23), NOW + timedelta(hours=30))
 
     assert next_poll_interval(
-        data([trip(1, date(2026, 6, 1), date(2026, 6, 3))], [soon]), NOW
+        data([trip(1, date(2026, 6, 1), date(2026, 6, 3))], [soon]), NOW, remembered=()
     ) == timedelta(minutes=5)
 
 
@@ -227,7 +233,7 @@ def test_poll_every_five_minutes_while_in_transit() -> None:
     in_flight = leg(1, NOW - timedelta(hours=1), NOW + timedelta(hours=1))
 
     assert next_poll_interval(
-        data([trip(1, date(2026, 5, 31), date(2026, 6, 3))], [in_flight]), NOW
+        data([trip(1, date(2026, 5, 31), date(2026, 6, 3))], [in_flight]), NOW, remembered=()
     ) == timedelta(minutes=5)
 
 
@@ -235,21 +241,21 @@ def test_poll_every_thirty_minutes_with_trips_but_no_imminent_departure() -> Non
     later = leg(1, NOW + timedelta(days=3), NOW + timedelta(days=3, hours=2))
 
     assert next_poll_interval(
-        data([trip(1, date(2026, 6, 3), date(2026, 6, 5))], [later]), NOW
+        data([trip(1, date(2026, 6, 3), date(2026, 6, 5))], [later]), NOW, remembered=()
     ) == timedelta(minutes=30)
 
 
 def test_poll_hourly_without_trips_to_sync() -> None:
     far = trip(1, date(2026, 12, 1), date(2026, 12, 5))
 
-    assert next_poll_interval(data([far]), NOW) == timedelta(hours=1)
+    assert next_poll_interval(data([far]), NOW, remembered=()) == timedelta(hours=1)
 
 
 def test_poll_ignores_legs_without_a_departure_time() -> None:
     undated = leg(1, None, None)
 
     assert next_poll_interval(
-        data([trip(1, date(2026, 6, 3), date(2026, 6, 5))], [undated]), NOW
+        data([trip(1, date(2026, 6, 3), date(2026, 6, 5))], [undated]), NOW, remembered=()
     ) == timedelta(minutes=30)
 
 
@@ -258,12 +264,7 @@ def test_hidden_legs_and_stays_do_not_keep_a_trip_synced() -> None:
     hidden_leg = leg(1, NOW - timedelta(hours=1), NOW + timedelta(hours=1), hidden=True)
     hidden_stay = Hosting(id=1, trip=1, hidden=True, ends_at=NOW + timedelta(days=1))
 
-    assert (
-        trips_to_sync(
-            [ended], NOW, data([ended], [hidden_leg], [hidden_stay]).unfinished_trip_ids(NOW)
-        )
-        == []
-    )
+    assert trips_to_sync([ended], NOW, unfinished(data([ended], [hidden_leg], [hidden_stay]))) == []
 
 
 def test_an_unfinished_leg_keeps_a_trip_for_at_most_a_week_past_its_end() -> None:
@@ -276,16 +277,18 @@ def test_an_unfinished_leg_keeps_a_trip_for_at_most_a_week_past_its_end() -> Non
         Transportation(id=2, trip=2, departure_at=NOW - timedelta(hours=1), arrival_at=typo),
     ]
 
-    assert trips_to_sync(
-        [week_ago, longer], NOW, data([week_ago, longer], legs).unfinished_trip_ids(NOW)
-    ) == [week_ago]
+    assert trips_to_sync([week_ago, longer], NOW, unfinished(data([week_ago, longer], legs))) == [
+        week_ago
+    ]
 
 
 def test_a_leg_under_way_for_days_does_not_keep_fast_polling() -> None:
     current = trip(1, date(2026, 5, 20), date(2026, 6, 5))
     long_ago = leg(1, NOW - timedelta(days=3), datetime(2062, 1, 1, tzinfo=UTC))
 
-    assert next_poll_interval(data([current], [long_ago]), NOW) == timedelta(minutes=30)
+    assert next_poll_interval(data([current], [long_ago]), NOW, remembered=()) == timedelta(
+        minutes=30
+    )
 
 
 def test_trip_lookup() -> None:
@@ -295,3 +298,26 @@ def test_trip_lookup() -> None:
     assert snapshot.trip(1) == first
     assert snapshot.trip(2) is None
     assert snapshot.trip(None) is None
+
+
+def test_remembered_stay_keeps_a_trip_synced_and_polling() -> None:
+    # The stay is no longer shown (its part kept failing) but hasn't ended.
+    ended = trip(1, date(2026, 5, 20), date(2026, 5, 25))
+    stay = Hosting(
+        id=1, trip=1, starts_at=NOW - timedelta(days=7), ends_at=NOW + timedelta(hours=1)
+    )
+    snapshot = data([ended])
+    unfinished_ids = unfinished_trip_ids(*known_legs_and_stays(snapshot, remembered=[stay]), NOW)
+
+    assert trips_to_sync([ended], NOW, unfinished_ids) == [ended]
+    assert next_poll_interval(snapshot, NOW, remembered=()) == timedelta(hours=1)
+    assert next_poll_interval(snapshot, NOW, remembered=[stay]) == timedelta(minutes=30)
+
+
+def test_remembered_leg_departing_soon_polls_fast() -> None:
+    current = trip(1, date(2026, 5, 20), date(2026, 6, 5))
+    soon = leg(1, NOW + timedelta(hours=2), NOW + timedelta(hours=4))
+
+    assert next_poll_interval(data([current]), NOW, remembered=[soon]) == timedelta(minutes=5)
+    hidden = leg(2, NOW + timedelta(hours=2), NOW + timedelta(hours=4), hidden=True)
+    assert next_poll_interval(data([current]), NOW, remembered=[hidden]) == timedelta(minutes=30)

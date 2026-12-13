@@ -282,8 +282,30 @@ async def test_logs_never_include_tripsy_data(
 
     assert setup_integration.runtime_data.last_update_success is False
     assert len(warnings(caplog)) == 2
-    assert "Could not update the activities of trip 42" in caplog.text
+    # The field that failed is named, so schema changes can be diagnosed.
+    assert (
+        "activities of trip 42 from Tripsy (TripsyResponseError, field Activity.id)" in caplog.text
+    )
+    assert "Could not update from Tripsy (TripsyResponseError, field Trip.id)" in caplog.text
     assert "jane@example.com" not in caplog.text
+
+
+@pytest.mark.parametrize("status", [401, 429])
+async def test_sign_in_and_rate_limit_errors_are_logged_without_the_reply(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+    caplog: pytest.LogCaptureFixture,
+    status: int,
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    serve(aioclient_mock, trips={"status": status, "json": {"detail": "SENTINEL-reply"}})
+
+    await refresh(setup_integration)
+    await hass.async_block_till_done()
+
+    assert setup_integration.runtime_data.last_update_success is False
+    assert "SENTINEL-reply" not in caplog.text
 
 
 async def test_diagnostics_say_what_is_failing_without_details(
@@ -411,3 +433,60 @@ async def test_an_aborted_poll_does_not_repeat_its_log_lines(
 
     part_warnings = [w for w in warnings(caplog) if w.startswith("Could not update the")]
     assert len(part_warnings) == 1
+
+
+async def test_lost_access_stays_left_out_through_a_later_outage(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+    frozen_now: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    coordinator = setup_integration.runtime_data
+    serve(aioclient_mock, activities_42=FORBIDDEN)
+    await refresh(setup_integration)
+
+    frozen_now.tick(timedelta(minutes=30))
+    serve(aioclient_mock, activities_42=DOWN)
+    await refresh(setup_integration)
+
+    assert coordinator.data.activities == ()
+    assert warnings(caplog)[-1].endswith(
+        "(TripsyConnectionError, HTTP 503); leaving out the last ones fetched"
+    )
+
+
+async def test_lost_access_does_not_drive_fast_polling(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+    frozen_now: FrozenDateTimeFactory,
+) -> None:
+    # Boston's flight home is in the air, but access to its legs was revoked.
+    boston = next(t for t in load_json("trips.json")["results"] if t["id"] == 41)
+    only_boston = {"json": {"next": None, "results": [boston]}}
+    delayed = {
+        "id": 551,
+        "trip": 41,
+        "departure_at": "2026-06-04T20:00:00Z",
+        "arrival_at": "2026-06-05T12:00:00Z",
+    }
+    coordinator = setup_integration.runtime_data
+    serve(
+        aioclient_mock,
+        trips=only_boston,
+        transportations_41={"json": {"next": None, "results": [delayed]}},
+    )
+    await refresh(setup_integration)
+
+    frozen_now.move_to("2026-06-04T22:00:00+00:00")
+    serve(aioclient_mock, trips=only_boston, transportations_41=FORBIDDEN)
+    await refresh(setup_integration)
+    frozen_now.tick(timedelta(hours=1))
+    serve(aioclient_mock, trips=only_boston, transportations_41=FORBIDDEN)
+    await refresh(setup_integration)
+
+    # Still fetched, to notice access coming back, but only at the slowest rate.
+    assert coordinator.data.transportations == ()
+    assert "/v2/trip/41/transportations" in [call[1].path for call in aioclient_mock.mock_calls]
+    assert coordinator.update_interval == timedelta(hours=1)

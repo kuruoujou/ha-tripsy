@@ -36,7 +36,7 @@ There are no client IDs or API keys to set up. On the first sign-in, your Home A
   - hourly otherwise
 
   States such as "next departure" also move on by themselves between polls.
-- **Partial failures.** If part of a trip, such as its activities, fails to update, its last details stay for up to 6 hours and are then left out until Tripsy sends them again. The log says which part failed and why, without quoting your data.
+- **Partial failures.** If part of a trip, such as its activities, fails to update, its last details stay for up to 6 hours and are then left out until Tripsy sends them again. If Tripsy says they're gone or no longer shared with you, they're left out right away. The log says which part failed and why, without quoting your data.
 - **Privacy.** Reservation codes are never exposed as attributes. Diagnostics downloads keep only IDs, dates and times, time zones and types; tokens, names, places, notes, prices and every other detail are removed.
 - **Who can see it.** Entity states and attributes, such as your seat, hotel address and trip descriptions in the calendar, are visible to every Home Assistant user and kept in history by the recorder. If that matters to you, exclude the Tripsy entities from the recorder.
 

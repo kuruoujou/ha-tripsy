@@ -48,7 +48,7 @@ def _failing_trips(failures: dict[tuple[int, str], Failure]) -> dict[str, dict[s
         result.setdefault(str(trip_id), {})[kind] = {
             "since": dt_util.as_utc(failure.since).isoformat(),
             "error": failure.error,
-            "showing_last_fetched": failure.showing_last_fetched,
+            "outcome": failure.outcome.name,
         }
     return result
 

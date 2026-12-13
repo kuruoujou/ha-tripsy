@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
-from typing import Any
+from typing import Any, Literal
 
 from aiotripsy import Activity, Hosting, Transportation, Trip
 
@@ -30,6 +30,11 @@ SLOW_POLL = timedelta(hours=1)
 FAST_POLL_WINDOW = timedelta(hours=24)
 
 
+# The kinds of detail fetched per trip, named after the TripsyData fields.
+type Kind = Literal["transportations", "hostings", "activities"]
+KINDS: tuple[Kind, ...] = ("transportations", "hostings", "activities")
+
+
 @dataclass(frozen=True, kw_only=True)
 class TripsyData:
     """One snapshot of the account, as fetched by the coordinator."""
@@ -48,7 +53,7 @@ class TripsyData:
         trip = self.trip(trip_id)
         return trip.name if trip else None
 
-    def of_trip(self, kind: str, trip_id: int) -> tuple[Any, ...]:
+    def of_trip(self, kind: Kind, trip_id: int) -> tuple[Any, ...]:
         """Return the ``kind`` items, such as ``"hostings"``, of one trip."""
         items: tuple[Any, ...] = getattr(self, kind)
         return tuple(item for item in items if item.trip == trip_id)
@@ -163,10 +168,18 @@ def current_stay(data: TripsyData, now: datetime) -> Hosting | None:
     return min(ongoing, key=lambda stay: (stay.starts_at, stay.id), default=None)
 
 
-def next_poll_interval(data: TripsyData, now: datetime) -> timedelta:
-    """Poll faster around departures and slower when nothing is coming up."""
-    for leg in _visible_legs(data):
-        if leg.departure_at is None:
+def next_poll_interval(
+    data: TripsyData, now: datetime, remembered: Iterable[object] = ()
+) -> timedelta:
+    """Poll faster around departures and slower when nothing is coming up.
+
+    ``remembered`` holds legs and stays that are no longer shown, such as those
+    of a part of a trip that keeps failing to update. They count as they do when
+    choosing the trips to sync, so the next poll comes as soon as it should.
+    """
+    legs, stays = known_legs_and_stays(data, remembered)
+    for leg in legs:
+        if leg.hidden or leg.departure_at is None:
             continue
         departs_soon = now <= leg.departure_at <= now + FAST_POLL_WINDOW
         in_transit = (
@@ -175,6 +188,19 @@ def next_poll_interval(data: TripsyData, now: datetime) -> timedelta:
         )
         if departs_soon or in_transit:
             return FAST_POLL
-    if not trips_to_sync(data.trips.values(), now, data.unfinished_trip_ids(now)):
+    if not trips_to_sync(data.trips.values(), now, unfinished_trip_ids(legs, stays, now)):
         return SLOW_POLL
     return NORMAL_POLL
+
+
+def known_legs_and_stays(
+    data: TripsyData | None, remembered: Iterable[object] = ()
+) -> tuple[list[Transportation], list[Hosting]]:
+    """Return the legs and stays in ``data`` together with those in ``remembered``."""
+    items = [*remembered]
+    legs = [
+        *(data.transportations if data else ()),
+        *(i for i in items if isinstance(i, Transportation)),
+    ]
+    stays = [*(data.hostings if data else ()), *(i for i in items if isinstance(i, Hosting))]
+    return legs, stays

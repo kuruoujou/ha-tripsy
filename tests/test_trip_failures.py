@@ -25,15 +25,19 @@ DOWN: dict[str, Any] = {"status": 503, "text": "down"}
 THROTTLED: dict[str, Any] = {"status": 429, "headers": {"Retry-After": "600"}}
 REJECTED: dict[str, Any] = {"status": 401, "json": {"detail": "Invalid token."}}
 NOT_FOUND: dict[str, Any] = {"status": 404, "json": {"detail": "Not found."}}
+FORBIDDEN: dict[str, Any] = {"status": 403, "json": {"detail": "No access."}}
+UNREADABLE: dict[str, Any] = {"text": "not json"}
 KINDS = ("transportations", "hostings", "activities")
 
 
 def serve(aioclient_mock: AiohttpClientMocker, **overrides: dict[str, Any]) -> None:
     """Serve the fixture account, with some endpoints replaced.
 
-    Keys are ``<kind>_<trip id>``, such as ``transportations_42``.
+    Keys are ``<kind>_<trip id>``, such as ``transportations_42``, or ``trips``.
     """
     aioclient_mock.clear_requests()
+    if (trips := overrides.pop("trips", None)) is not None:
+        aioclient_mock.get(f"{API_URL}/v2/trips", params={"page": "1"}, **trips)
     for key, response in overrides.items():
         kind, trip_id = key.rsplit("_", 1)
         aioclient_mock.get(f"{API_URL}/v2/trip/{trip_id}/{kind}", params={"page": "1"}, **response)
@@ -114,7 +118,7 @@ async def test_unexpected_errors_are_not_swallowed(
 # --- what replaces the details that failed -------------------------------------------
 
 
-@pytest.mark.parametrize("failure", [DOWN, NOT_FOUND], ids=["outage", "unusable reply"])
+@pytest.mark.parametrize("failure", [DOWN, UNREADABLE], ids=["outage", "unusable reply"])
 async def test_only_the_part_that_failed_shows_its_last_details_for_a_while(
     hass: HomeAssistant,
     setup_integration: MockConfigEntry,
@@ -142,7 +146,7 @@ async def test_only_the_part_that_failed_shows_its_last_details_for_a_while(
     frozen_now.tick(timedelta(minutes=1))
     await refresh(setup_integration)
     assert coordinator.data.activities == ()
-    assert "no longer showing the last ones fetched" in warnings(caplog)[-1]
+    assert warnings(caplog)[-1].endswith("leaving out the last ones fetched")
 
 
 async def test_unusable_details_on_the_first_poll_do_not_block_setup(
@@ -233,7 +237,7 @@ async def test_each_failing_part_is_reported_once_and_its_recovery_logged(
         "Could not update the activities of trip 42 from Tripsy "
         "(TripsyConnectionError, HTTP 503); showing the last ones fetched",
         "Could not update the hostings of trip 41 from Tripsy "
-        "(TripsyNotFoundError, HTTP 404); showing the last ones fetched",
+        "(TripsyNotFoundError, HTTP 404); leaving out the last ones fetched",
     ]
 
     serve(aioclient_mock, activities_42=NOT_FOUND)
@@ -260,26 +264,26 @@ async def test_warning_says_when_there_is_nothing_earlier_to_show(
     assert warnings(caplog)[-1].endswith("there are none from before to show")
 
 
-async def test_warnings_never_include_tripsy_data(
+async def test_logs_never_include_tripsy_data(
     hass: HomeAssistant,
     setup_integration: MockConfigEntry,
     aioclient_mock: AiohttpClientMocker,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     # A parse error quotes the value it couldn't read, which can be a person.
+    caplog.set_level(logging.DEBUG)
     person = {"id": {"name": "Jane Doe", "email": "jane@example.com"}}
     serve(aioclient_mock, activities_42={"json": {"next": None, "results": [person]}})
     await refresh(setup_integration)
+    await refresh(setup_integration)
 
-    aioclient_mock.clear_requests()
-    aioclient_mock.get(
-        f"{API_URL}/v2/trips", params={"page": "1"}, json={"next": None, "results": [person]}
-    )
+    serve(aioclient_mock, trips={"json": {"next": None, "results": [person]}})
     await refresh(setup_integration)
 
     assert setup_integration.runtime_data.last_update_success is False
     assert len(warnings(caplog)) == 2
-    assert "jane@example.com" not in " ".join(warnings(caplog))
+    assert "Could not update the activities of trip 42" in caplog.text
+    assert "jane@example.com" not in caplog.text
 
 
 async def test_diagnostics_say_what_is_failing_without_details(
@@ -298,7 +302,7 @@ async def test_diagnostics_say_what_is_failing_without_details(
             "activities": {
                 "since": "2026-05-31T16:00:00+00:00",
                 "error": "TripsyConnectionError, HTTP 503",
-                "showing_last_fetched": True,
+                "outcome": "SHOWING",
             }
         }
     }
@@ -337,3 +341,73 @@ async def test_a_failed_poll_forgets_nothing(
 
     assert coordinator.last_update_success is False
     assert set(coordinator.failures) == {(42, "activities")}
+
+
+async def test_lost_access_leaves_details_out_at_once(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # A collaborator's access to a shared trip was revoked: stop showing its details.
+    serve(aioclient_mock, activities_42=FORBIDDEN)
+
+    await refresh(setup_integration)
+
+    assert setup_integration.runtime_data.data.activities == ()
+    assert warnings(caplog)[-1].endswith("leaving out the last ones fetched")
+
+
+async def test_poll_interval_counts_a_remembered_leg_in_the_air(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+    frozen_now: FrozenDateTimeFactory,
+) -> None:
+    # Only Boston: it ended 31 May, and its delayed flight home is in the air on
+    # 4 June while its legs have failed for longer than they are shown.
+    boston = next(t for t in load_json("trips.json")["results"] if t["id"] == 41)
+    only_boston = {"json": {"next": None, "results": [boston]}}
+    delayed = {
+        "id": 551,
+        "trip": 41,
+        "departure_at": "2026-06-04T20:00:00Z",
+        "arrival_at": "2026-06-05T12:00:00Z",
+    }
+    coordinator = setup_integration.runtime_data
+    serve(
+        aioclient_mock,
+        trips=only_boston,
+        transportations_41={"json": {"next": None, "results": [delayed]}},
+    )
+    await refresh(setup_integration)
+
+    frozen_now.move_to("2026-06-04T16:00:00+00:00")
+    serve(aioclient_mock, trips=only_boston, transportations_41=DOWN)
+    await refresh(setup_integration)
+    frozen_now.move_to("2026-06-04T22:00:00+00:00")
+    await refresh(setup_integration)
+
+    assert coordinator.data.transportations == ()
+    assert coordinator.update_interval == timedelta(minutes=5)
+
+
+async def test_an_aborted_poll_does_not_repeat_its_log_lines(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.INFO, logger="custom_components.tripsy")
+    # Trip 41 fails first; then trip 42 is rate limited, which aborts the poll.
+    serve(aioclient_mock, hostings_41=DOWN, activities_42=THROTTLED)
+    await refresh(setup_integration)
+    assert not any(w.startswith("Could not update the") for w in warnings(caplog))
+
+    serve(aioclient_mock, hostings_41=DOWN)
+    await refresh(setup_integration)
+    serve(aioclient_mock, hostings_41=DOWN)
+    await refresh(setup_integration)
+
+    part_warnings = [w for w in warnings(caplog) if w.startswith("Could not update the")]
+    assert len(part_warnings) == 1

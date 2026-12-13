@@ -17,6 +17,8 @@ jobs:
         with:
           persist-credentials: false
       # home-assistant/actions has no releases; this is master on 2026-11-23.
+      # The pin fixes the action, not the image it runs: it pulls
+      # ghcr.io/home-assistant/hassfest:latest. No secrets reach this job.
       - uses: home-assistant/actions/hassfest@9e9565e68f5a70d874202871f4c4064d23814235
 
   hacs:
@@ -24,6 +26,9 @@ jobs:
     if: github.event.repository.private == false
     runs-on: ubuntu-latest
     steps:
+      # The pin fixes the action, not the image it runs (ghcr.io/hacs/action:main).
+      # It gets only the read-only GITHUB_TOKEN; comment: false stops it posting on PRs.
       - uses: hacs/action@d556e736723344f83838d08488c983a15381059a  # 22.5.0
         with:
           category: integration
+          comment: false

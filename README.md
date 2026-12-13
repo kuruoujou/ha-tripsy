@@ -17,7 +17,7 @@ Brings your [Tripsy](https://tripsy.app) itinerary into Home Assistant as a cale
 | `sensor.tripsy_next_arrival` | Arrival time | `name`, `type`, `number`, `carrier`, `origin`, `destination`, `terminal`, `gate`, `local_time`, `trip` |
 | `sensor.tripsy_current_stay` | Hotel or rental name | `check_in`, `check_out`, `address`, `trip` |
 
-"Today" means the local day in Home Assistant's time zone. The calendar shows every dated trip. Legs, stays and activities appear for trips that overlap the period from two days ago to 60 days ahead, and for any trip with a leg or stay still under way.
+"Today" means the local day in Home Assistant's time zone. The calendar shows every dated trip. Legs, stays and activities appear for trips that overlap the period from two days ago to 60 days ahead, and for up to a week after it ends, any trip with a leg or stay still under way.
 
 ## Installation
 
@@ -31,7 +31,7 @@ There are no client IDs or API keys to set up. On the first sign-in, your Home A
 
 - **Read-only.** The integration never changes your trips.
 - **Polling.** Tripsy has no push updates, so the integration polls:
-  - every 5 minutes from 24 hours before a departure until arrival
+  - every 5 minutes from 24 hours before a departure until arrival, for at most two days after departure
   - every 30 minutes while a trip is in range
   - hourly otherwise
 

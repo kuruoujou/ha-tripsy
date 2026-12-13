@@ -14,6 +14,7 @@ from typing import Any
 
 from homeassistant.components.diagnostics import REDACTED, async_redact_data
 from homeassistant.core import HomeAssistant
+from homeassistant.util import dt as dt_util
 
 from .coordinator import TripsyConfigEntry
 
@@ -52,6 +53,10 @@ async def async_get_config_entry_diagnostics(
         "entry": async_redact_data(entry.as_dict(), ENTRY_TO_REDACT),
         "update_interval_seconds": interval.total_seconds() if interval else None,
         "last_update_success": coordinator.last_update_success,
+        "failing_trips": {
+            str(trip_id): dt_util.as_utc(since).isoformat()
+            for trip_id, since in coordinator.failing_since.items()
+        },
         "data": {
             "trips": {str(trip_id): _redact_item(trip) for trip_id, trip in data.trips.items()},
             "transportations": [_redact_item(leg) for leg in data.transportations],

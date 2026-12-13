@@ -251,3 +251,40 @@ def test_poll_ignores_legs_without_a_departure_time() -> None:
     assert next_poll_interval(
         data([trip(1, date(2026, 6, 3), date(2026, 6, 5))], [undated]), NOW
     ) == timedelta(minutes=30)
+
+
+def test_hidden_legs_and_stays_do_not_keep_a_trip_synced() -> None:
+    ended = trip(1, date(2026, 5, 20), date(2026, 5, 25))
+    hidden_leg = leg(1, NOW - timedelta(hours=1), NOW + timedelta(hours=1), hidden=True)
+    hidden_stay = Hosting(id=1, trip=1, hidden=True, ends_at=NOW + timedelta(days=1))
+
+    assert trips_to_sync([ended], NOW, data([ended], [hidden_leg], [hidden_stay])) == []
+
+
+def test_an_unfinished_leg_keeps_a_trip_for_at_most_a_week_past_its_end() -> None:
+    # A typo such as an arrival in 2062 must not keep a past trip synced forever.
+    week_ago = trip(1, date(2026, 5, 20), date(2026, 5, 24))
+    longer = trip(2, date(2026, 5, 20), date(2026, 5, 23))
+    typo = datetime(2062, 1, 1, tzinfo=UTC)
+    legs = [
+        leg(1, NOW - timedelta(hours=1), typo),
+        Transportation(id=2, trip=2, departure_at=NOW - timedelta(hours=1), arrival_at=typo),
+    ]
+
+    assert trips_to_sync([week_ago, longer], NOW, data([week_ago, longer], legs)) == [week_ago]
+
+
+def test_a_leg_under_way_for_days_does_not_keep_fast_polling() -> None:
+    current = trip(1, date(2026, 5, 20), date(2026, 6, 5))
+    long_ago = leg(1, NOW - timedelta(days=3), datetime(2062, 1, 1, tzinfo=UTC))
+
+    assert next_poll_interval(data([current], [long_ago]), NOW) == timedelta(minutes=30)
+
+
+def test_trip_lookup() -> None:
+    first = trip(1, None, None)
+    snapshot = data([first])
+
+    assert snapshot.trip(1) == first
+    assert snapshot.trip(2) is None
+    assert snapshot.trip(None) is None

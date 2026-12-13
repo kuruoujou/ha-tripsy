@@ -10,7 +10,7 @@ from homeassistant.components.binary_sensor import (
     BinarySensorEntity,
     BinarySensorEntityDescription,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import dt as dt_util
 
@@ -65,7 +65,7 @@ class TripsyBinarySensor(TripsyEntity, BinarySensorEntity):
         super().__init__(coordinator, description.key)
         self.entity_description = description
 
-    @property
-    def is_on(self) -> bool:
-        """Return the state."""
-        return self.entity_description.is_on_fn(self.coordinator.data, dt_util.now())
+    @callback
+    def _async_update_from_data(self) -> None:
+        """Compute the state from the data and the clock."""
+        self._attr_is_on = self.entity_description.is_on_fn(self.coordinator.data, dt_util.now())

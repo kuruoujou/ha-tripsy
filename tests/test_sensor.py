@@ -3,17 +3,16 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
-from types import SimpleNamespace
+from itertools import chain, repeat
 
 import pytest
 from freezegun.api import FrozenDateTimeFactory
 from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
+from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import MockConfigEntry, async_fire_time_changed
 from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMocker
-
-from custom_components.tripsy import sensor
 
 pytestmark = pytest.mark.usefixtures("setup_integration")
 
@@ -115,11 +114,11 @@ async def test_state_and_attributes_describe_the_same_leg(
     hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # The clock passes the first departure between reading the state and the attributes.
-    readings = iter(
-        [datetime(2026, 5, 31, 22, 29, 59, tzinfo=UTC)]
-        + [datetime(2026, 5, 31, 22, 30, 1, tzinfo=UTC)] * 10
+    readings = chain(
+        [datetime(2026, 5, 31, 22, 29, 59, tzinfo=UTC)],
+        repeat(datetime(2026, 5, 31, 22, 30, 1, tzinfo=UTC)),
     )
-    monkeypatch.setattr(sensor, "dt_util", SimpleNamespace(now=lambda: next(readings)))
+    monkeypatch.setattr(dt_util, "now", lambda: next(readings))
     entity = hass.data["entity_components"]["sensor"].get_entity("sensor.tripsy_next_departure")
 
     entity._handle_coordinator_update()

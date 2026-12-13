@@ -105,6 +105,8 @@ def test_all_day_activity_without_a_time_zone_uses_the_trip_time_zone() -> None:
             Activity(id=1, trip=1, name="Trip zone", all_day=True, starts_at=late),
             Activity(id=2, trip=1, name="Own zone", all_day=True, starts_at=late, timezone="UTC"),
             Activity(id=3, name="No trip", all_day=True, starts_at=late),
+            # Tripsy sends "" for a value that isn't set.
+            Activity(id=4, trip=1, name="Blank zone", all_day=True, starts_at=late, timezone=""),
         ],
     )
 
@@ -112,3 +114,4 @@ def test_all_day_activity_without_a_time_zone_uses_the_trip_time_zone() -> None:
     assert by_summary["Trip zone"].start == date(2026, 6, 2)
     assert by_summary["Own zone"].start == date(2026, 6, 1)
     assert by_summary["No trip"].start == date(2026, 6, 1)
+    assert by_summary["Blank zone"].start == date(2026, 6, 2)

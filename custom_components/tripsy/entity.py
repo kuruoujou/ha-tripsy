@@ -39,8 +39,8 @@ class TripsyEntity(CoordinatorEntity[TripsyCoordinator]):
     def _async_update_from_data(self) -> None:
         """Recompute cached state from the data and the clock before it is written.
 
-        Entities whose state and attributes come from the same item compute both
-        here, from one reading of the clock, so they can't describe different items.
+        Every Tripsy entity computes its state here, from one reading of the clock,
+        so a state and its attributes can't describe different items.
         """
 
     async def async_added_to_hass(self) -> None:

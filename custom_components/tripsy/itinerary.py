@@ -15,6 +15,13 @@ from aiotripsy import Activity, Hosting, Transportation, Trip
 # Two days, because a flight home can land two local days after the trip's last day.
 SYNC_DAYS_BEHIND = 2
 SYNC_DAYS_AHEAD = 60
+# How long past its last day a trip stays synced while a leg or stay is unfinished,
+# such as a delayed flight home. The limit stops a typo, like an arrival in 2062,
+# from keeping a past trip synced forever.
+UNFINISHED_DAYS_BEHIND = 7
+# A leg that departed longer ago than this no longer counts as in transit for fast
+# polling, so a long voyage or a typo doesn't poll every five minutes for days.
+MAX_TRANSIT = timedelta(days=2)
 
 FAST_POLL = timedelta(minutes=5)
 NORMAL_POLL = timedelta(minutes=30)
@@ -31,19 +38,27 @@ class TripsyData:
     hostings: tuple[Hosting, ...]
     activities: tuple[Activity, ...]
 
+    def trip(self, trip_id: int | None) -> Trip | None:
+        """Return the trip with ``trip_id``, if it is known."""
+        return self.trips.get(trip_id) if trip_id is not None else None
+
     def trip_name(self, trip_id: int | None) -> str | None:
         """Return the name of the trip with ``trip_id``, if it is known."""
-        trip = self.trips.get(trip_id) if trip_id is not None else None
+        trip = self.trip(trip_id)
         return trip.name if trip else None
 
     def unfinished_trip_ids(self, now: datetime) -> set[int]:
-        """Return trips with a leg or stay that has not ended by ``now``."""
+        """Return trips with a visible leg or stay that has not ended by ``now``."""
         legs = (
             leg.trip
             for leg in self.transportations
-            if _ends_after(leg.arrival_at or leg.departure_at, now)
+            if not leg.hidden and _ends_after(leg.arrival_at or leg.departure_at, now)
         )
-        stays = (stay.trip for stay in self.hostings if _ends_after(stay.ends_at, now))
+        stays = (
+            stay.trip
+            for stay in self.hostings
+            if not stay.hidden and _ends_after(stay.ends_at, now)
+        )
         return {trip_id for trip_id in (*legs, *stays) if trip_id is not None}
 
 
@@ -70,23 +85,29 @@ def next_trip(data: TripsyData, now: datetime) -> Trip | None:
 
 
 def trips_to_sync(
-    trips: Iterable[Trip], now: datetime, previous: TripsyData | None = None
+    trips: Iterable[Trip], now: datetime, known: TripsyData | None = None
 ) -> list[Trip]:
     """Return trips worth fetching legs, stays and activities for.
 
     That is any visible, dated trip that ended at most ``SYNC_DAYS_BEHIND`` days
-    ago and starts within the next ``SYNC_DAYS_AHEAD`` days. A trip also stays in
-    while ``previous`` shows one of its legs or stays not yet over, such as a
-    delayed flight home.
+    ago and starts within the next ``SYNC_DAYS_AHEAD`` days. A trip that ended up
+    to ``UNFINISHED_DAYS_BEHIND`` days ago also stays in while ``known`` shows one
+    of its legs or stays not yet over, such as a delayed flight home.
+
+    The coordinator passes the last poll's snapshot as ``known``. There is none on
+    the first poll after a restart, so a trip that ended more than
+    ``SYNC_DAYS_BEHIND`` days ago drops out then even if a leg is still under way.
     """
     today = now.date()
     earliest_end = today - timedelta(days=SYNC_DAYS_BEHIND)
+    earliest_unfinished_end = today - timedelta(days=UNFINISHED_DAYS_BEHIND)
     latest_start = today + timedelta(days=SYNC_DAYS_AHEAD)
-    unfinished = previous.unfinished_trip_ids(now) if previous is not None else set()
+    unfinished = known.unfinished_trip_ids(now) if known is not None else set()
     return [
         t
         for t, start, end in _dated(trips)
-        if (end >= earliest_end and start <= latest_start) or t.id in unfinished
+        if start <= latest_start
+        and (end >= earliest_end or (t.id in unfinished and end >= earliest_unfinished_end))
     ]
 
 
@@ -140,7 +161,10 @@ def next_poll_interval(data: TripsyData, now: datetime) -> timedelta:
         if leg.departure_at is None:
             continue
         departs_soon = now <= leg.departure_at <= now + FAST_POLL_WINDOW
-        in_transit = leg.arrival_at is not None and leg.departure_at <= now < leg.arrival_at
+        in_transit = (
+            leg.arrival_at is not None
+            and now - MAX_TRANSIT <= leg.departure_at <= now < leg.arrival_at
+        )
         if departs_soon or in_transit:
             return FAST_POLL
     if not trips_to_sync(data.trips.values(), now, data):

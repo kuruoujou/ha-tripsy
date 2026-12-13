@@ -29,9 +29,9 @@ def events_for(
 ) -> list[CalendarEvent]:
     data = TripsyData(
         trips={t.id: t for t in trips or []},
-        transportations=legs or [],
-        hostings=stays or [],
-        activities=activities or [],
+        transportations=tuple(legs or ()),
+        hostings=tuple(stays or ()),
+        activities=tuple(activities or ()),
     )
     return build_events(data)
 
@@ -93,3 +93,22 @@ def test_unnamed_stay_and_all_day_activity_without_end() -> None:
     assert by_summary["Stay"].end == DEPARTS
     assert by_summary["Activity"].start == date(2026, 6, 1)
     assert by_summary["Activity"].end == date(2026, 6, 2)
+
+
+def test_all_day_activity_without_a_time_zone_uses_the_trip_time_zone() -> None:
+    # 22:00 UTC on 1 June is already 2 June in Rome.
+    rome = Trip(id=1, name="Italy", timezone="Europe/Rome")
+    late = datetime(2026, 6, 1, 22, 0, tzinfo=UTC)
+    events = events_for(
+        trips=[rome],
+        activities=[
+            Activity(id=1, trip=1, name="Trip zone", all_day=True, starts_at=late),
+            Activity(id=2, trip=1, name="Own zone", all_day=True, starts_at=late, timezone="UTC"),
+            Activity(id=3, name="No trip", all_day=True, starts_at=late),
+        ],
+    )
+
+    by_summary = {e.summary: e for e in events}
+    assert by_summary["Trip zone"].start == date(2026, 6, 2)
+    assert by_summary["Own zone"].start == date(2026, 6, 1)
+    assert by_summary["No trip"].start == date(2026, 6, 1)

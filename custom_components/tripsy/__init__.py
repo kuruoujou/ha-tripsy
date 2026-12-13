@@ -13,14 +13,15 @@ from homeassistant.helpers.config_entry_oauth2_flow import (
 
 from .api import ConfigEntryAuth
 from .coordinator import TripsyConfigEntry, TripsyCoordinator
-from .oauth import async_get_implementation
+from .oauth import async_ensure_implementation
 
 PLATFORMS: list[Platform] = [Platform.BINARY_SENSOR, Platform.CALENDAR, Platform.SENSOR]
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: TripsyConfigEntry) -> bool:
     """Set up Tripsy from a config entry."""
-    async_get_implementation(hass)
+    # Registers Tripsy's sign-in with Home Assistant; needed after every restart.
+    async_ensure_implementation(hass)
     implementation = await async_get_config_entry_implementation(hass, entry)
     session = OAuth2Session(hass, entry, implementation)
     client = TripsyClient(ConfigEntryAuth(async_get_clientsession(hass), session))

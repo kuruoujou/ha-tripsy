@@ -11,18 +11,23 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
       # Until aiotripsy is on PyPI, pyproject.toml points at a sibling checkout.
       # While aiotripsy is private, this needs a read-only deploy key for it.
-      - uses: actions/checkout@v4
+      # TODO: once aiotripsy is tagged, check out the tag the manifest requires;
+      # until then tests/test_manifest.py at least checks the version numbers agree.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
           repository: kuruoujou/aiotripsy
           path: aiotripsy
           ssh-key: ${{ secrets.AIOTRIPSY_DEPLOY_KEY }}
+          persist-credentials: false
       - run: mv aiotripsy ../aiotripsy
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
       - run: uv python install 3.14
-      - run: uv sync
+      - run: uv sync --locked
       - run: uv run ruff format --check .
       - run: uv run ruff check .
       - run: uv run mypy custom_components tests

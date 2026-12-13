@@ -12,7 +12,8 @@ from datetime import date, datetime, timedelta
 
 from aiotripsy import Activity, Hosting, Transportation, Trip
 
-SYNC_DAYS_BEHIND = 1
+# Two days, because a flight home can land two local days after the trip's last day.
+SYNC_DAYS_BEHIND = 2
 SYNC_DAYS_AHEAD = 60
 
 FAST_POLL = timedelta(minutes=5)
@@ -26,9 +27,28 @@ class TripsyData:
     """One snapshot of the account, as fetched by the coordinator."""
 
     trips: dict[int, Trip]
-    transportations: list[Transportation]
-    hostings: list[Hosting]
-    activities: list[Activity]
+    transportations: tuple[Transportation, ...]
+    hostings: tuple[Hosting, ...]
+    activities: tuple[Activity, ...]
+
+    def trip_name(self, trip_id: int | None) -> str | None:
+        """Return the name of the trip with ``trip_id``, if it is known."""
+        trip = self.trips.get(trip_id) if trip_id is not None else None
+        return trip.name if trip else None
+
+    def unfinished_trip_ids(self, now: datetime) -> set[int]:
+        """Return trips with a leg or stay that has not ended by ``now``."""
+        legs = (
+            leg.trip
+            for leg in self.transportations
+            if _ends_after(leg.arrival_at or leg.departure_at, now)
+        )
+        stays = (stay.trip for stay in self.hostings if _ends_after(stay.ends_at, now))
+        return {trip_id for trip_id in (*legs, *stays) if trip_id is not None}
+
+
+def _ends_after(end: datetime | None, now: datetime) -> bool:
+    return end is not None and end > now
 
 
 def _dated(trips: Iterable[Trip]) -> list[tuple[Trip, date, date]]:
@@ -49,16 +69,25 @@ def next_trip(data: TripsyData, now: datetime) -> Trip | None:
     return min(upcoming, key=lambda pair: (pair[0], pair[1].id), default=(None, None))[1]
 
 
-def trips_to_sync(trips: Iterable[Trip], now: datetime) -> list[Trip]:
+def trips_to_sync(
+    trips: Iterable[Trip], now: datetime, previous: TripsyData | None = None
+) -> list[Trip]:
     """Return trips worth fetching legs, stays and activities for.
 
-    That is any visible, dated trip that ended no earlier than yesterday and
-    starts within the next ``SYNC_DAYS_AHEAD`` days.
+    That is any visible, dated trip that ended at most ``SYNC_DAYS_BEHIND`` days
+    ago and starts within the next ``SYNC_DAYS_AHEAD`` days. A trip also stays in
+    while ``previous`` shows one of its legs or stays not yet over, such as a
+    delayed flight home.
     """
     today = now.date()
     earliest_end = today - timedelta(days=SYNC_DAYS_BEHIND)
     latest_start = today + timedelta(days=SYNC_DAYS_AHEAD)
-    return [t for t, start, end in _dated(trips) if end >= earliest_end and start <= latest_start]
+    unfinished = previous.unfinished_trip_ids(now) if previous is not None else set()
+    return [
+        t
+        for t, start, end in _dated(trips)
+        if (end >= earliest_end and start <= latest_start) or t.id in unfinished
+    ]
 
 
 def _visible_legs(data: TripsyData) -> list[Transportation]:
@@ -114,6 +143,6 @@ def next_poll_interval(data: TripsyData, now: datetime) -> timedelta:
         in_transit = leg.arrival_at is not None and leg.departure_at <= now < leg.arrival_at
         if departs_soon or in_transit:
             return FAST_POLL
-    if not trips_to_sync(data.trips.values(), now):
+    if not trips_to_sync(data.trips.values(), now, data):
         return SLOW_POLL
     return NORMAL_POLL

@@ -5,6 +5,9 @@ from __future__ import annotations
 import asyncio
 
 from aiotripsy import (
+    Activity,
+    Hosting,
+    Transportation,
     TripsyAuthenticationError,
     TripsyClient,
     TripsyError,
@@ -39,23 +42,20 @@ class TripsyCoordinator(DataUpdateCoordinator[TripsyData]):
 
     async def _async_update_data(self) -> TripsyData:
         now = dt_util.now()
+        previous: TripsyData | None = self.data  # None until the first poll succeeds
         try:
-            trips = await self.client.async_get_trips()
-            data = TripsyData(
-                trips={trip.id: trip for trip in trips},
-                transportations=[],
-                hostings=[],
-                activities=[],
-            )
-            for trip in trips_to_sync(trips, now):
-                legs, stays, activities = await asyncio.gather(
-                    self.client.async_get_transportations(trip.id),
-                    self.client.async_get_hostings(trip.id),
-                    self.client.async_get_activities(trip.id),
+            trips = {trip.id: trip for trip in await self.client.async_get_trips()}
+            to_sync = trips_to_sync(trips.values(), now, previous)
+            legs: list[Transportation] = []
+            stays: list[Hosting] = []
+            activities: list[Activity] = []
+            for trip in to_sync:
+                trip_legs, trip_stays, trip_activities = await self._async_trip_details(
+                    trip.id, previous
                 )
-                data.transportations.extend(legs)
-                data.hostings.extend(stays)
-                data.activities.extend(activities)
+                legs.extend(trip_legs)
+                stays.extend(trip_stays)
+                activities.extend(trip_activities)
         except TripsyAuthenticationError as err:
             raise ConfigEntryAuthFailed("Tripsy rejected the sign-in") from err
         except TripsyRateLimitError as err:
@@ -65,5 +65,46 @@ class TripsyCoordinator(DataUpdateCoordinator[TripsyData]):
         except TripsyError as err:
             raise UpdateFailed(f"Could not update from Tripsy: {err}") from err
 
-        self.update_interval = next_poll_interval(data, now)
+        data = TripsyData(
+            trips=trips,
+            transportations=tuple(legs),
+            hostings=tuple(stays),
+            activities=tuple(activities),
+        )
+        LOGGER.debug("Fetched %d trips and the details of %d", len(trips), len(to_sync))
+        interval = next_poll_interval(data, now)
+        if interval != self.update_interval:
+            LOGGER.debug("Polling Tripsy every %s", interval)
+        self.update_interval = interval
         return data
+
+    async def _async_trip_details(
+        self, trip_id: int, previous: TripsyData | None
+    ) -> tuple[list[Transportation], list[Hosting], list[Activity]]:
+        """Fetch one trip's details, or keep the last ones if only this trip fails.
+
+        A rejected sign-in or a rate limit still fails the whole poll, and so
+        does any error before the first successful poll.
+        """
+        try:
+            legs, stays, activities = await asyncio.gather(
+                self.client.async_get_transportations(trip_id),
+                self.client.async_get_hostings(trip_id),
+                self.client.async_get_activities(trip_id),
+            )
+        except TripsyAuthenticationError, TripsyRateLimitError:
+            raise
+        except TripsyError as err:
+            if previous is None:
+                raise
+            LOGGER.warning(
+                "Could not update trip %s from Tripsy, keeping its previous details: %s",
+                trip_id,
+                err,
+            )
+            return (
+                [leg for leg in previous.transportations if leg.trip == trip_id],
+                [stay for stay in previous.hostings if stay.trip == trip_id],
+                [item for item in previous.activities if item.trip == trip_id],
+            )
+        return legs, stays, activities

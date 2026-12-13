@@ -35,13 +35,28 @@ class TripsyEntity(CoordinatorEntity[TripsyCoordinator]):
             configuration_url="https://my.tripsy.app",
         )
 
+    @callback
+    def _async_update_from_data(self) -> None:
+        """Recompute cached state from the data and the clock before it is written.
+
+        Entities whose state and attributes come from the same item compute both
+        here, from one reading of the clock, so they can't describe different items.
+        """
+
     async def async_added_to_hass(self) -> None:
-        """Also refresh on the clock."""
+        """Compute the first state, then also refresh on the clock."""
+        self._async_update_from_data()
         await super().async_added_to_hass()
         self.async_on_remove(
             async_track_time_interval(self.hass, self._async_clock_tick, CLOCK_REFRESH)
         )
 
     @callback
+    def _handle_coordinator_update(self) -> None:
+        self._async_update_from_data()
+        super()._handle_coordinator_update()
+
+    @callback
     def _async_clock_tick(self, _now: datetime) -> None:
+        self._async_update_from_data()
         self.async_write_ha_state()

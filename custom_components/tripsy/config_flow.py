@@ -13,7 +13,7 @@ from homeassistant.helpers.config_entry_oauth2_flow import AbstractOAuth2FlowHan
 
 from .api import AccessTokenAuth
 from .const import DOMAIN, LOGGER
-from .oauth import async_get_implementation
+from .oauth import async_ensure_implementation
 
 
 class TripsyFlowHandler(AbstractOAuth2FlowHandler, domain=DOMAIN):
@@ -29,7 +29,8 @@ class TripsyFlowHandler(AbstractOAuth2FlowHandler, domain=DOMAIN):
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Start sign-in."""
-        async_get_implementation(self.hass)
+        # Registers Tripsy's sign-in with Home Assistant; needed after every restart.
+        async_ensure_implementation(self.hass)
         return await super().async_step_user(user_input)
 
     async def async_step_auth(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:

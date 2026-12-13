@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 from freezegun.api import FrozenDateTimeFactory
@@ -11,6 +12,8 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import MockConfigEntry, async_fire_time_changed
 from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMocker
+
+from custom_components.tripsy import sensor
 
 pytestmark = pytest.mark.usefixtures("setup_integration")
 
@@ -106,3 +109,20 @@ async def test_entities_belong_to_one_service_device(
 
     assert {entry.unique_id for entry in entries} >= {"1_next_departure", "1_traveling"}
     assert len({entry.device_id for entry in entries}) == 1
+
+
+async def test_state_and_attributes_describe_the_same_leg(
+    hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The clock passes the first departure between reading the state and the attributes.
+    readings = iter(
+        [datetime(2026, 5, 31, 22, 29, 59, tzinfo=UTC)]
+        + [datetime(2026, 5, 31, 22, 30, 1, tzinfo=UTC)] * 10
+    )
+    monkeypatch.setattr(sensor, "dt_util", SimpleNamespace(now=lambda: next(readings)))
+    entity = hass.data["entity_components"]["sensor"].get_entity("sensor.tripsy_next_departure")
+
+    entity._handle_coordinator_update()
+
+    assert state_of(hass, "sensor.tripsy_next_departure") == "2026-05-31T22:30:00+00:00"
+    assert attrs_of(hass, "sensor.tripsy_next_departure")["number"] == "AZ609"

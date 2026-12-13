@@ -13,11 +13,11 @@ from homeassistant.components.sensor import (
     SensorEntity,
     SensorEntityDescription,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import dt as dt_util
 
-from .coordinator import TripsyConfigEntry
+from .coordinator import TripsyConfigEntry, TripsyCoordinator
 from .entity import TripsyEntity
 from .itinerary import (
     TripsyData,
@@ -44,11 +44,6 @@ def _trip_attrs(trip: Trip) -> dict[str, Any]:
     }
 
 
-def _trip_name(data: TripsyData, trip_id: int | None) -> str | None:
-    trip = data.trips.get(trip_id) if trip_id is not None else None
-    return trip.name if trip else None
-
-
 def _departure_attrs(data: TripsyData, leg: Transportation) -> dict[str, Any]:
     return {
         "name": leg.name,
@@ -62,7 +57,7 @@ def _departure_attrs(data: TripsyData, leg: Transportation) -> dict[str, Any]:
         "seat": leg.seat_number,
         "local_time": _iso(leg.departure_local),
         "arrival": _iso(leg.arrival_at),
-        "trip": _trip_name(data, leg.trip),
+        "trip": data.trip_name(leg.trip),
     }
 
 
@@ -77,7 +72,7 @@ def _arrival_attrs(data: TripsyData, leg: Transportation) -> dict[str, Any]:
         "terminal": leg.arrival_terminal,
         "gate": leg.arrival_gate,
         "local_time": _iso(leg.arrival_local),
-        "trip": _trip_name(data, leg.trip),
+        "trip": data.trip_name(leg.trip),
     }
 
 
@@ -86,7 +81,7 @@ def _stay_attrs(data: TripsyData, stay: Hosting) -> dict[str, Any]:
         "check_in": _iso(stay.starts_local),
         "check_out": _iso(stay.ends_local),
         "address": stay.address,
-        "trip": _trip_name(data, stay.trip),
+        "trip": data.trip_name(stay.trip),
     }
 
 
@@ -154,24 +149,21 @@ class TripsySensor(TripsyEntity, SensorEntity):
 
     entity_description: TripsySensorDescription[Any]
 
-    def __init__(self, coordinator: Any, description: TripsySensorDescription[Any]) -> None:
+    def __init__(
+        self, coordinator: TripsyCoordinator, description: TripsySensorDescription[Any]
+    ) -> None:
         """Create the sensor."""
         super().__init__(coordinator, description.key)
         self.entity_description = description
 
-    def _item(self) -> Any:
-        return self.entity_description.item_fn(self.coordinator.data, dt_util.now())
-
-    @property
-    def native_value(self) -> str | datetime | None:
-        """Return the state."""
-        item = self._item()
-        return self.entity_description.value_fn(item) if item is not None else None
-
-    @property
-    def extra_state_attributes(self) -> dict[str, Any] | None:
-        """Return details of the current item."""
-        item = self._item()
+    @callback
+    def _async_update_from_data(self) -> None:
+        """Pick the item once, then take the state and attributes from it."""
+        data = self.coordinator.data
+        item = self.entity_description.item_fn(data, dt_util.now())
         if item is None:
-            return None
-        return self.entity_description.attrs_fn(self.coordinator.data, item)
+            self._attr_native_value = None
+            self._attr_extra_state_attributes = {}
+            return
+        self._attr_native_value = self.entity_description.value_fn(item)
+        self._attr_extra_state_attributes = self.entity_description.attrs_fn(data, item)

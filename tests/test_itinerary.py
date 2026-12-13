@@ -38,9 +38,9 @@ def data(
 ) -> TripsyData:
     return TripsyData(
         trips={t.id: t for t in trips or []},
-        transportations=legs or [],
-        hostings=stays or [],
-        activities=[],
+        transportations=tuple(legs or ()),
+        hostings=tuple(stays or ()),
+        activities=(),
     )
 
 
@@ -93,8 +93,8 @@ def test_next_trip_is_none_without_future_trips() -> None:
 
 def test_trips_to_sync_covers_recent_current_and_upcoming_trips() -> None:
     trips = [
-        trip(1, date(2026, 5, 1), date(2026, 5, 29)),  # ended 2 days ago: skip
-        trip(2, date(2026, 5, 1), date(2026, 5, 30)),  # ended yesterday: keep
+        trip(1, date(2026, 5, 1), date(2026, 5, 28)),  # ended 3 days ago: skip
+        trip(2, date(2026, 5, 1), date(2026, 5, 29)),  # ended 2 days ago: keep
         trip(3, date(2026, 7, 30), date(2026, 8, 2)),  # starts in 60 days: keep
         trip(4, date(2026, 7, 31), date(2026, 8, 2)),  # starts in 61 days: skip
         trip(5, None, None, has_dates=False),  # undated: skip
@@ -102,6 +102,63 @@ def test_trips_to_sync_covers_recent_current_and_upcoming_trips() -> None:
     ]
 
     assert [t.id for t in trips_to_sync(trips, NOW)] == [2, 3]
+
+
+def test_return_flight_landing_two_local_days_after_the_trip_stays_synced() -> None:
+    # Home Assistant in Tokyo. The trip ends 10 June in Los Angeles; the flight home
+    # leaves at 23:00 that night and lands at 05:00 on 12 June, Tokyo time.
+    tokyo, los_angeles = ZoneInfo("Asia/Tokyo"), ZoneInfo("America/Los_Angeles")
+    la_trip = trip(1, date(2026, 6, 1), date(2026, 6, 10), timezone="America/Los_Angeles")
+    flight = leg(
+        1, datetime(2026, 6, 10, 23, tzinfo=los_angeles), datetime(2026, 6, 12, 5, tzinfo=tokyo)
+    )
+    in_the_air = datetime(2026, 6, 12, 1, 0, tzinfo=tokyo)
+
+    assert trips_to_sync([la_trip], in_the_air) == [la_trip]
+    assert next_arrival(data([la_trip], [flight]), in_the_air) == flight
+
+
+def test_trip_with_a_leg_still_under_way_stays_synced_past_its_dates() -> None:
+    ended = trip(1, date(2026, 5, 20), date(2026, 5, 25))
+    delayed = leg(1, NOW - timedelta(hours=2), NOW + timedelta(hours=1))
+    previous = data([ended], [delayed])
+
+    assert trips_to_sync([ended], NOW) == []
+    assert trips_to_sync([ended], NOW, previous) == [ended]
+    assert next_poll_interval(previous, NOW) == timedelta(minutes=5)
+
+
+def test_trip_with_a_stay_still_under_way_stays_synced_past_its_dates() -> None:
+    ended = trip(1, date(2026, 5, 20), date(2026, 5, 25))
+    stay = Hosting(
+        id=1, trip=1, starts_at=NOW - timedelta(days=7), ends_at=NOW + timedelta(hours=1)
+    )
+
+    previous = data([ended], stays=[stay])
+
+    assert trips_to_sync([ended], NOW, previous) == [ended]
+    assert next_poll_interval(previous, NOW) == timedelta(minutes=30)
+
+
+def test_finished_items_and_hidden_trips_are_not_kept_synced() -> None:
+    ended = trip(1, date(2026, 5, 20), date(2026, 5, 25))
+    hidden = trip(2, date(2026, 5, 20), date(2026, 5, 25), hidden=True)
+    landed = leg(1, NOW - timedelta(hours=3), NOW - timedelta(hours=1))
+    hidden_leg = Transportation(id=2, trip=2, departure_at=NOW, arrival_at=NOW + timedelta(hours=1))
+    no_times = Transportation(id=3, trip=1)
+    stay = Hosting(id=1, trip=1, starts_at=NOW - timedelta(days=7), ends_at=NOW)
+
+    previous = data([ended, hidden], [landed, hidden_leg, no_times], [stay])
+
+    assert trips_to_sync([ended, hidden], NOW, previous) == []
+
+
+def test_trip_name_lookup() -> None:
+    snapshot = data([trip(1, None, None)])
+
+    assert snapshot.trip_name(1) == "Trip 1"
+    assert snapshot.trip_name(2) is None
+    assert snapshot.trip_name(None) is None
 
 
 # --- transportation ---------------------------------------------------------

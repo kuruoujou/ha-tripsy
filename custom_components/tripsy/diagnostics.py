@@ -1,46 +1,44 @@
-"""Diagnostics with tokens and personal details removed."""
+"""Diagnostics with tokens and personal details removed.
+
+Itinerary items keep only the fields in ``KEEP``: IDs, flags, dates and times,
+time zones and types. Every other field is redacted, including any field a
+future aiotripsy adds, so nothing new leaks by default. Empty values stay
+visible, because "this was missing" often explains a bug.
+"""
 
 from __future__ import annotations
 
 from dataclasses import asdict
+from datetime import date
 from typing import Any
 
-from homeassistant.components.diagnostics import async_redact_data
+from homeassistant.components.diagnostics import REDACTED, async_redact_data
 from homeassistant.core import HomeAssistant
 
 from .coordinator import TripsyConfigEntry
 
-TO_REDACT = {
-    "token",
-    "title",
-    "email",
-    "owner",
-    "guests",
-    "notes",
-    "photo_url",
-    "provider_reservation_code",
-    "provider_reservation_description",
-    "provider_location_url",
-    "provider_url",
-    "apple_maps_id",
-    "departure_apple_maps_id",
-    "arrival_apple_maps_id",
-    "google_places_id",
-    "address",
-    "departure_address",
-    "arrival_address",
-    "latitude",
-    "longitude",
-    "departure_latitude",
-    "departure_longitude",
-    "arrival_latitude",
-    "arrival_longitude",
-    "phone",
-    "website",
-    "room_number",
-    "seat_number",
-    "description",
-}
+ENTRY_TO_REDACT = {"token", "title", "unique_id"}
+
+KEEP = frozenset(
+    {
+        *("id", "trip", "hidden", "has_dates", "all_day", "checked", "automatic_updates"),
+        *("starts_at", "ends_at", "departure_at", "arrival_at", "number_of_days"),
+        *("timezone", "departure_timezone", "arrival_timezone"),
+        *("transportation_type", "activity_type", "period"),
+        *("collaborators_count", "created_at", "updated_at"),
+    }
+)
+
+
+def _kept(value: Any) -> Any:
+    return value.isoformat() if isinstance(value, date) else value
+
+
+def _redact_item(item: Any) -> dict[str, Any]:
+    return {
+        name: _kept(value) if name in KEEP or value in (None, "", []) else REDACTED
+        for name, value in asdict(item).items()
+    }
 
 
 async def async_get_config_entry_diagnostics(
@@ -51,16 +49,13 @@ async def async_get_config_entry_diagnostics(
     data = coordinator.data
     interval = coordinator.update_interval
     return {
-        "entry": async_redact_data(entry.as_dict(), TO_REDACT),
+        "entry": async_redact_data(entry.as_dict(), ENTRY_TO_REDACT),
         "update_interval_seconds": interval.total_seconds() if interval else None,
         "last_update_success": coordinator.last_update_success,
-        "data": async_redact_data(
-            {
-                "trips": {str(trip_id): asdict(trip) for trip_id, trip in data.trips.items()},
-                "transportations": [asdict(leg) for leg in data.transportations],
-                "hostings": [asdict(stay) for stay in data.hostings],
-                "activities": [asdict(item) for item in data.activities],
-            },
-            TO_REDACT,
-        ),
+        "data": {
+            "trips": {str(trip_id): _redact_item(trip) for trip_id, trip in data.trips.items()},
+            "transportations": [_redact_item(leg) for leg in data.transportations],
+            "hostings": [_redact_item(stay) for stay in data.hostings],
+            "activities": [_redact_item(item) for item in data.activities],
+        },
     }

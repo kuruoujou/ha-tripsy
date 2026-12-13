@@ -107,6 +107,7 @@ class TripsyOAuth2Implementation(LocalOAuth2ImplementationWithPkce):
             token["client_id"],
             {"grant_type": "refresh_token", "refresh_token": token["refresh_token"]},
         )
+        # Mirrors the check in Home Assistant's LocalOAuth2Implementation._async_refresh_token.
         if not new_token.get("access_token"):
             raise OAuth2TokenRequestConnectionError(domain=DOMAIN)
         return {**token, **new_token}
@@ -114,14 +115,21 @@ class TripsyOAuth2Implementation(LocalOAuth2ImplementationWithPkce):
     async def _async_token_request(self, client_id: str, data: dict[str, Any]) -> dict[str, Any]:
         # Reuse Home Assistant's token request and error mapping for a given client,
         # without changing shared state that a concurrent refresh might read.
+        # LocalOAuth2Implementation._token_request is private, so a Home Assistant
+        # release can change it; the sign-in and refresh tests call it for real.
         for_client = LocalOAuth2Implementation(
             self.hass, DOMAIN, client_id, "", self.authorize_url, self.token_url
         )
         return cast(dict[str, Any], await for_client._token_request(data))
 
 
-def async_get_implementation(hass: HomeAssistant) -> TripsyOAuth2Implementation:
-    """Register the implementation once per Home Assistant run and return it."""
+def async_ensure_implementation(hass: HomeAssistant) -> TripsyOAuth2Implementation:
+    """Register the implementation once per Home Assistant run and return it.
+
+    Home Assistant only finds an implementation that has been registered, so this
+    must run before setting up an entry and before a sign-in flow, which can start
+    without the integration being set up.
+    """
     domain_data: dict[str, Any] = hass.data.setdefault(DOMAIN, {})
     if (implementation := domain_data.get("oauth")) is None:
         implementation = domain_data["oauth"] = TripsyOAuth2Implementation(hass)

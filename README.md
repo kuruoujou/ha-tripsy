@@ -13,11 +13,11 @@ Brings your [Tripsy](https://tripsy.app) itinerary into Home Assistant as a cale
 | `binary_sensor.tripsy_departure_today` | On if a leg departs today | |
 | `sensor.tripsy_current_trip` | Trip name | `start_date`, `end_date`, `timezone` |
 | `sensor.tripsy_next_trip` | Trip name | `start_date`, `end_date`, `timezone` |
-| `sensor.tripsy_next_departure` | Departure time | `number`, `carrier`, `origin`, `destination`, `terminal`, `gate`, `seat`, `local_time`, `trip` |
-| `sensor.tripsy_next_arrival` | Arrival time | `number`, `origin`, `destination`, `terminal`, `gate`, `local_time`, `trip` |
+| `sensor.tripsy_next_departure` | Departure time | `name`, `type`, `number`, `carrier`, `origin`, `destination`, `terminal`, `gate`, `seat`, `local_time`, `arrival`, `trip` |
+| `sensor.tripsy_next_arrival` | Arrival time | `name`, `type`, `number`, `carrier`, `origin`, `destination`, `terminal`, `gate`, `local_time`, `trip` |
 | `sensor.tripsy_current_stay` | Hotel or rental name | `check_in`, `check_out`, `address`, `trip` |
 
-"Today" means the local day in Home Assistant's time zone. The calendar shows every dated trip. Legs, stays and activities appear for trips that ended yesterday or later and start within 60 days.
+"Today" means the local day in Home Assistant's time zone. The calendar shows every dated trip. Legs, stays and activities appear for trips that overlap the period from two days ago to 60 days ahead, and for any trip with a leg or stay still under way.
 
 ## Installation
 
@@ -36,13 +36,14 @@ There are no client IDs or API keys to set up. On the first sign-in, your Home A
   - hourly otherwise
 
   States such as "next departure" also move on by themselves between polls.
-- **Privacy.** Reservation codes are never exposed as attributes. Diagnostics downloads leave out tokens, your name, addresses, coordinates, phone numbers, seat numbers and descriptions.
+- **Privacy.** Reservation codes are never exposed as attributes. Diagnostics downloads keep only IDs, dates and times, time zones and types; tokens, names, places, notes, prices and every other detail are removed.
+- **Who can see it.** Entity states and attributes, such as your seat, hotel address and trip descriptions in the calendar, are visible to every Home Assistant user and kept in history by the recorder. If that matters to you, exclude the Tripsy entities from the recorder.
 
 ## Limitations
 
 - Tripsy's API has no live flight status, so gate and terminal are whatever is saved in Tripsy.
 - Trips without dates don't appear.
-- Shared trips appear whether or not you are travelling on them.
+- Shared trips appear whether or not you are travelling on them. Their names and descriptions are written by whoever shares them, and reach anything that reads the calendar, including Assist and LLM-based conversation agents. Only accept shared trips from people you trust, or don't expose the calendar to an agent.
 
 ## Development
 

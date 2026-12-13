@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date, datetime, timedelta
 
 from aiotripsy import Activity, Hosting, Transportation, Trip
@@ -67,7 +68,10 @@ def _stay_event(stay: Hosting, trip_name: str | None) -> CalendarEvent | None:
     )
 
 
-def _activity_event(activity: Activity, trip_name: str | None) -> CalendarEvent | None:
+def _activity_event(activity: Activity, trip: Trip | None) -> CalendarEvent | None:
+    if activity.all_day and activity.timezone is None and trip is not None:
+        # Date it where the trip is, not in UTC.
+        activity = replace(activity, timezone=trip.timezone)
     if activity.hidden or activity.starts_at is None or activity.starts_local is None:
         return None
     start: date | datetime
@@ -84,7 +88,7 @@ def _activity_event(activity: Activity, trip_name: str | None) -> CalendarEvent 
         end=end,
         summary=activity.name or "Activity",
         location=activity.address,
-        description=trip_name,
+        description=trip.name if trip else None,
         uid=f"activity-{activity.id}",
     )
 
@@ -95,16 +99,14 @@ def build_events(data: TripsyData) -> list[CalendarEvent]:
     All dated trips appear; legs, stays and activities only for trips the
     coordinator synced (recent, current and upcoming ones).
     """
-
-    def trip_name(trip_id: int | None) -> str | None:
-        trip = data.trips.get(trip_id) if trip_id is not None else None
-        return trip.name if trip else None
-
     candidates = [
         *(_trip_event(trip) for trip in data.trips.values()),
-        *(_leg_event(leg, trip_name(leg.trip)) for leg in data.transportations),
-        *(_stay_event(stay, trip_name(stay.trip)) for stay in data.hostings),
-        *(_activity_event(item, trip_name(item.trip)) for item in data.activities),
+        *(_leg_event(leg, data.trip_name(leg.trip)) for leg in data.transportations),
+        *(_stay_event(stay, data.trip_name(stay.trip)) for stay in data.hostings),
+        *(
+            _activity_event(item, data.trips.get(item.trip) if item.trip is not None else None)
+            for item in data.activities
+        ),
     ]
     events = [event for event in candidates if event is not None]
     return sorted(events, key=lambda event: (event.start_datetime_local, event.uid or ""))

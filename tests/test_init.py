@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import time
 from datetime import timedelta
 
@@ -13,9 +14,16 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry, async_
 from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMocker
 
 from custom_components.tripsy.const import DOMAIN
-from custom_components.tripsy.oauth import async_get_implementation
+from custom_components.tripsy.oauth import async_ensure_implementation
 
-from .common import API_URL, CLIENT_ID, TOKEN_URL, mock_config_entry, mock_tripsy_api
+from .common import (
+    API_URL,
+    CLIENT_ID,
+    TOKEN_URL,
+    load_json,
+    mock_config_entry,
+    mock_tripsy_api,
+)
 
 
 def requested_paths(aioclient_mock: AiohttpClientMocker) -> list[str]:
@@ -152,7 +160,7 @@ async def test_refresh_without_access_token_retries_later(
 
 
 async def test_implementation_is_named_tripsy(hass: HomeAssistant) -> None:
-    assert async_get_implementation(hass).name == "Tripsy"
+    assert async_ensure_implementation(hass).name == "Tripsy"
 
 
 async def test_rate_limit_waits_as_long_as_tripsy_asks(
@@ -194,3 +202,111 @@ async def test_refresh_timeout_retries_later(
     await hass.config_entries.async_setup(entry.entry_id)
 
     assert entry.state is ConfigEntryState.SETUP_RETRY
+
+
+async def test_trip_repeated_across_pages_is_synced_once(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, frozen_now: FrozenDateTimeFactory
+) -> None:
+    # The trip list shifted between page requests, so trip 41 came back twice.
+    first_page = {**load_json("trips.json"), "next": f"{API_URL}/v2/trips?page=2"}
+    boston = next(t for t in first_page["results"] if t["id"] == 41)
+    aioclient_mock.get(f"{API_URL}/v2/trips", params={"page": "1"}, json=first_page)
+    aioclient_mock.get(
+        f"{API_URL}/v2/trips", params={"page": "2"}, json={"next": None, "results": [boston]}
+    )
+    mock_tripsy_api(aioclient_mock)
+    entry = mock_config_entry()
+    entry.add_to_hass(hass)
+
+    assert await hass.config_entries.async_setup(entry.entry_id)
+
+    assert requested_paths(aioclient_mock).count("/v2/trip/41/hostings") == 1
+    assert len(entry.runtime_data.data.hostings) == len(load_json("hostings_41.json")["results"])
+
+
+async def test_one_failing_trip_keeps_its_previous_details(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    coordinator = setup_integration.runtime_data
+    before = coordinator.data
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(
+        f"{API_URL}/v2/trip/42/transportations", params={"page": "1"}, status=503, text="down"
+    )
+    mock_tripsy_api(aioclient_mock)
+
+    await coordinator.async_refresh()
+
+    assert coordinator.last_update_success is True
+    assert coordinator.data.transportations == before.transportations
+    assert coordinator.data.hostings == before.hostings
+    assert "/v2/trip/41/hostings" in requested_paths(aioclient_mock)
+    assert "keeping its previous details" in caplog.text
+
+
+async def test_failing_trip_on_the_first_poll_retries_setup(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, frozen_now: FrozenDateTimeFactory
+) -> None:
+    aioclient_mock.get(
+        f"{API_URL}/v2/trip/42/transportations", params={"page": "1"}, status=503, text="down"
+    )
+    mock_tripsy_api(aioclient_mock)
+    entry = mock_config_entry()
+    entry.add_to_hass(hass)
+
+    await hass.config_entries.async_setup(entry.entry_id)
+
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+
+
+async def test_sign_in_rejected_for_one_trip_starts_reauth(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, aioclient_mock: AiohttpClientMocker
+) -> None:
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(
+        f"{API_URL}/v2/trip/42/hostings", params={"page": "1"}, status=401, json={"detail": "no"}
+    )
+    mock_tripsy_api(aioclient_mock)
+
+    await setup_integration.runtime_data.async_refresh()
+    await hass.async_block_till_done()
+
+    assert setup_integration.runtime_data.last_update_success is False
+    assert len(reauth_flows(hass)) == 1
+
+
+async def test_rate_limit_on_one_trip_fails_the_poll(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, aioclient_mock: AiohttpClientMocker
+) -> None:
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(
+        f"{API_URL}/v2/trip/42/activities",
+        params={"page": "1"},
+        status=429,
+        headers={"Retry-After": "600"},
+    )
+    mock_tripsy_api(aioclient_mock)
+
+    await setup_integration.runtime_data.async_refresh()
+
+    assert setup_integration.runtime_data.last_update_success is False
+
+
+async def test_polling_decisions_are_logged(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    frozen_now: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.DEBUG, logger="custom_components.tripsy")
+    mock_tripsy_api(aioclient_mock)
+    entry = mock_config_entry()
+    entry.add_to_hass(hass)
+
+    assert await hass.config_entries.async_setup(entry.entry_id)
+
+    assert "Fetched 4 trips and the details of 2" in caplog.text
+    assert "Polling Tripsy every 0:05:00" in caplog.text

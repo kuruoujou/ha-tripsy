@@ -124,7 +124,7 @@ def test_trip_with_a_leg_still_under_way_stays_synced_past_its_dates() -> None:
     previous = data([ended], [delayed])
 
     assert trips_to_sync([ended], NOW) == []
-    assert trips_to_sync([ended], NOW, previous) == [ended]
+    assert trips_to_sync([ended], NOW, previous.unfinished_trip_ids(NOW)) == [ended]
     assert next_poll_interval(previous, NOW) == timedelta(minutes=5)
 
 
@@ -136,7 +136,7 @@ def test_trip_with_a_stay_still_under_way_stays_synced_past_its_dates() -> None:
 
     previous = data([ended], stays=[stay])
 
-    assert trips_to_sync([ended], NOW, previous) == [ended]
+    assert trips_to_sync([ended], NOW, previous.unfinished_trip_ids(NOW)) == [ended]
     assert next_poll_interval(previous, NOW) == timedelta(minutes=30)
 
 
@@ -150,7 +150,7 @@ def test_finished_items_and_hidden_trips_are_not_kept_synced() -> None:
 
     previous = data([ended, hidden], [landed, hidden_leg, no_times], [stay])
 
-    assert trips_to_sync([ended, hidden], NOW, previous) == []
+    assert trips_to_sync([ended, hidden], NOW, previous.unfinished_trip_ids(NOW)) == []
 
 
 def test_trip_name_lookup() -> None:
@@ -258,7 +258,12 @@ def test_hidden_legs_and_stays_do_not_keep_a_trip_synced() -> None:
     hidden_leg = leg(1, NOW - timedelta(hours=1), NOW + timedelta(hours=1), hidden=True)
     hidden_stay = Hosting(id=1, trip=1, hidden=True, ends_at=NOW + timedelta(days=1))
 
-    assert trips_to_sync([ended], NOW, data([ended], [hidden_leg], [hidden_stay])) == []
+    assert (
+        trips_to_sync(
+            [ended], NOW, data([ended], [hidden_leg], [hidden_stay]).unfinished_trip_ids(NOW)
+        )
+        == []
+    )
 
 
 def test_an_unfinished_leg_keeps_a_trip_for_at_most_a_week_past_its_end() -> None:
@@ -271,7 +276,9 @@ def test_an_unfinished_leg_keeps_a_trip_for_at_most_a_week_past_its_end() -> Non
         Transportation(id=2, trip=2, departure_at=NOW - timedelta(hours=1), arrival_at=typo),
     ]
 
-    assert trips_to_sync([week_ago, longer], NOW, data([week_ago, longer], legs)) == [week_ago]
+    assert trips_to_sync(
+        [week_ago, longer], NOW, data([week_ago, longer], legs).unfinished_trip_ids(NOW)
+    ) == [week_ago]
 
 
 def test_a_leg_under_way_for_days_does_not_keep_fast_polling() -> None:

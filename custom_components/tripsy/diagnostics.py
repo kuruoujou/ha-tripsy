@@ -16,7 +16,7 @@ from homeassistant.components.diagnostics import REDACTED, async_redact_data
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
-from .coordinator import TripsyConfigEntry
+from .coordinator import Failure, TripsyConfigEntry
 
 ENTRY_TO_REDACT = {"token", "title", "unique_id"}
 
@@ -42,6 +42,17 @@ def _redact_item(item: Any) -> dict[str, Any]:
     }
 
 
+def _failing_trips(failures: dict[tuple[int, str], Failure]) -> dict[str, dict[str, Any]]:
+    result: dict[str, dict[str, Any]] = {}
+    for (trip_id, kind), failure in sorted(failures.items()):
+        result.setdefault(str(trip_id), {})[kind] = {
+            "since": dt_util.as_utc(failure.since).isoformat(),
+            "error": failure.error,
+            "showing_last_fetched": failure.showing_last_fetched,
+        }
+    return result
+
+
 async def async_get_config_entry_diagnostics(
     hass: HomeAssistant, entry: TripsyConfigEntry
 ) -> dict[str, Any]:
@@ -53,10 +64,7 @@ async def async_get_config_entry_diagnostics(
         "entry": async_redact_data(entry.as_dict(), ENTRY_TO_REDACT),
         "update_interval_seconds": interval.total_seconds() if interval else None,
         "last_update_success": coordinator.last_update_success,
-        "failing_trips": {
-            str(trip_id): dt_util.as_utc(since).isoformat()
-            for trip_id, since in coordinator.failing_since.items()
-        },
+        "failing_trips": _failing_trips(coordinator.failures),
         "data": {
             "trips": {str(trip_id): _redact_item(trip) for trip_id, trip in data.trips.items()},
             "transportations": [_redact_item(leg) for leg in data.transportations],

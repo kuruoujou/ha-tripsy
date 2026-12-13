@@ -6,9 +6,10 @@ so calendar-day questions ("is the trip today?") follow the user's local day.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
+from typing import Any
 
 from aiotripsy import Activity, Hosting, Transportation, Trip
 
@@ -47,19 +48,27 @@ class TripsyData:
         trip = self.trip(trip_id)
         return trip.name if trip else None
 
+    def of_trip(self, kind: str, trip_id: int) -> tuple[Any, ...]:
+        """Return the ``kind`` items, such as ``"hostings"``, of one trip."""
+        items: tuple[Any, ...] = getattr(self, kind)
+        return tuple(item for item in items if item.trip == trip_id)
+
     def unfinished_trip_ids(self, now: datetime) -> set[int]:
         """Return trips with a visible leg or stay that has not ended by ``now``."""
-        legs = (
-            leg.trip
-            for leg in self.transportations
-            if not leg.hidden and _ends_after(leg.arrival_at or leg.departure_at, now)
-        )
-        stays = (
-            stay.trip
-            for stay in self.hostings
-            if not stay.hidden and _ends_after(stay.ends_at, now)
-        )
-        return {trip_id for trip_id in (*legs, *stays) if trip_id is not None}
+        return unfinished_trip_ids(self.transportations, self.hostings, now)
+
+
+def unfinished_trip_ids(
+    legs: Iterable[Transportation], stays: Iterable[Hosting], now: datetime
+) -> set[int]:
+    """Return trips with a visible leg or stay that has not ended by ``now``."""
+    leg_trips = (
+        leg.trip
+        for leg in legs
+        if not leg.hidden and _ends_after(leg.arrival_at or leg.departure_at, now)
+    )
+    stay_trips = (stay.trip for stay in stays if not stay.hidden and _ends_after(stay.ends_at, now))
+    return {trip_id for trip_id in (*leg_trips, *stay_trips) if trip_id is not None}
 
 
 def _ends_after(end: datetime | None, now: datetime) -> bool:
@@ -85,24 +94,23 @@ def next_trip(data: TripsyData, now: datetime) -> Trip | None:
 
 
 def trips_to_sync(
-    trips: Iterable[Trip], now: datetime, known: TripsyData | None = None
+    trips: Iterable[Trip], now: datetime, unfinished: Collection[int] = frozenset()
 ) -> list[Trip]:
     """Return trips worth fetching legs, stays and activities for.
 
     That is any visible, dated trip that ended at most ``SYNC_DAYS_BEHIND`` days
-    ago and starts within the next ``SYNC_DAYS_AHEAD`` days. A trip that ended up
-    to ``UNFINISHED_DAYS_BEHIND`` days ago also stays in while ``known`` shows one
-    of its legs or stays not yet over, such as a delayed flight home.
+    ago and starts within the next ``SYNC_DAYS_AHEAD`` days. A trip in
+    ``unfinished``, one with a leg or stay not yet over such as a delayed flight
+    home, also stays in for up to ``UNFINISHED_DAYS_BEHIND`` days past its end.
 
-    The coordinator passes the last poll's snapshot as ``known``. There is none on
-    the first poll after a restart, so a trip that ended more than
-    ``SYNC_DAYS_BEHIND`` days ago drops out then even if a leg is still under way.
+    The coordinator works out ``unfinished`` from what it fetched before. Nothing
+    has been fetched on the first poll after a restart, so a trip that ended more
+    than ``SYNC_DAYS_BEHIND`` days ago drops out then even if a leg is under way.
     """
     today = now.date()
     earliest_end = today - timedelta(days=SYNC_DAYS_BEHIND)
     earliest_unfinished_end = today - timedelta(days=UNFINISHED_DAYS_BEHIND)
     latest_start = today + timedelta(days=SYNC_DAYS_AHEAD)
-    unfinished = known.unfinished_trip_ids(now) if known is not None else set()
     return [
         t
         for t, start, end in _dated(trips)
@@ -167,6 +175,6 @@ def next_poll_interval(data: TripsyData, now: datetime) -> timedelta:
         )
         if departs_soon or in_transit:
             return FAST_POLL
-    if not trips_to_sync(data.trips.values(), now, data):
+    if not trips_to_sync(data.trips.values(), now, data.unfinished_trip_ids(now)):
         return SLOW_POLL
     return NORMAL_POLL

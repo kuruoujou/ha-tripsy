@@ -3,13 +3,11 @@
 from __future__ import annotations
 
 import asyncio
-import logging
-from collections.abc import Iterable
-from dataclasses import dataclass, field
-from datetime import datetime
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from typing import Any
 
 from aiotripsy import (
-    Activity,
     Hosting,
     Transportation,
     TripsyAuthenticationError,
@@ -25,9 +23,48 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN, LOGGER
-from .itinerary import NORMAL_POLL, TripsyData, next_poll_interval, trips_to_sync
+from .itinerary import (
+    NORMAL_POLL,
+    TripsyData,
+    next_poll_interval,
+    trips_to_sync,
+    unfinished_trip_ids,
+)
 
 type TripsyConfigEntry = ConfigEntry[TripsyCoordinator]
+
+# A trip's details, by the name of the TripsyData field that holds them.
+KINDS = ("transportations", "hostings", "activities")
+
+# How long a part of a trip that keeps failing to update shows its last details.
+# After that they are left out rather than shown stale without end.
+KEEP_FAILED_DETAILS_FOR = timedelta(hours=6)
+
+
+@dataclass(frozen=True, kw_only=True)
+class Failure:
+    """One part of a trip, such as its legs, that is failing to update."""
+
+    since: datetime
+    error: str  # the error's class and HTTP status, never its message
+    earlier: tuple[Any, ...]  # the details fetched before it started failing
+    outcome: str  # what the user sees instead
+
+    @property
+    def showing_last_fetched(self) -> bool:
+        """Whether the earlier details are still shown."""
+        return self.outcome == SHOWING
+
+
+SHOWING = "showing the last ones fetched"
+NOTHING_EARLIER = "there are none from before to show"
+EXPIRED = "no longer showing the last ones fetched"
+
+
+def describe(err: BaseException) -> str:
+    """Name an error without its message, which can quote Tripsy data."""
+    status = getattr(err, "status", None)
+    return f"{type(err).__name__}, HTTP {status}" if status else type(err).__name__
 
 
 class TripsyCoordinator(DataUpdateCoordinator[TripsyData]):
@@ -44,34 +81,39 @@ class TripsyCoordinator(DataUpdateCoordinator[TripsyData]):
         """Create the coordinator."""
         super().__init__(hass, LOGGER, config_entry=entry, name=DOMAIN, update_interval=NORMAL_POLL)
         self.client = client
-        # When each trip that is failing to update first failed.
-        self.failing_since: dict[int, datetime] = {}
+        # Parts of trips failing to update, by trip ID and kind.
+        self.failures: dict[tuple[int, str], Failure] = {}
 
     async def _async_update_data(self) -> TripsyData:
         now = dt_util.now()
         previous: TripsyData | None = self.data  # None until the first poll succeeds
-        fresh, kept = _Details(), _Details()
+        fresh: dict[str, list[Any]] = {kind: [] for kind in KINDS}
+        kept: dict[str, list[Any]] = {kind: [] for kind in KINDS}
+        failures: dict[tuple[int, str], Failure] = {}
         try:
             trips = {trip.id: trip for trip in await self.client.async_get_trips()}
-            to_sync = trips_to_sync(trips.values(), now, previous)
+            to_sync = trips_to_sync(trips.values(), now, self._unfinished_trip_ids(previous, now))
             for trip in to_sync:
-                await self._async_sync_trip(trip.id, now, previous, fresh, kept)
+                await self._async_sync_trip(trip.id, now, previous, fresh, kept, failures)
         except TripsyAuthenticationError as err:
             raise ConfigEntryAuthFailed("Tripsy rejected the sign-in") from err
         except TripsyRateLimitError as err:
             raise UpdateFailed(
-                f"Tripsy is rate limiting requests: {err}", retry_after=err.retry_after
+                f"Tripsy is rate limiting requests ({describe(err)})",
+                retry_after=err.retry_after,
             ) from err
         except TripsyError as err:
-            raise UpdateFailed(f"Could not update from Tripsy: {err}") from err
+            LOGGER.debug("Could not update from Tripsy: %s", err)
+            raise UpdateFailed(f"Could not update from Tripsy ({describe(err)})") from err
 
-        synced = {trip.id for trip in to_sync}
-        self.failing_since = {k: v for k, v in self.failing_since.items() if k in synced}
+        # Only a completed poll replaces the failures, which forgets those that
+        # recovered and those of trips no longer synced.
+        self.failures = failures
         data = TripsyData(
             trips=trips,
-            transportations=_merge(fresh.transportations, kept.transportations),
-            hostings=_merge(fresh.hostings, kept.hostings),
-            activities=_merge(fresh.activities, kept.activities),
+            transportations=_merge(fresh["transportations"], kept["transportations"]),
+            hostings=_merge(fresh["hostings"], kept["hostings"]),
+            activities=_merge(fresh["activities"], kept["activities"]),
         )
         LOGGER.debug("Fetched %d trips and the details of %d", len(trips), len(to_sync))
         interval = next_poll_interval(data, now)
@@ -80,30 +122,46 @@ class TripsyCoordinator(DataUpdateCoordinator[TripsyData]):
         self.update_interval = interval
         return data
 
+    def _unfinished_trip_ids(self, previous: TripsyData | None, now: datetime) -> set[int]:
+        """Trips with a leg or stay under way in the last poll or in a failing part.
+
+        Remembering a failing part's details here means a trip kept in sync only
+        by an unfinished leg isn't dropped once those details stop being shown.
+        """
+        remembered = [item for failure in self.failures.values() for item in failure.earlier]
+        ids = unfinished_trip_ids(
+            (item for item in remembered if isinstance(item, Transportation)),
+            (item for item in remembered if isinstance(item, Hosting)),
+            now,
+        )
+        if previous is not None:
+            ids |= previous.unfinished_trip_ids(now)
+        return ids
+
     async def _async_sync_trip(
         self,
         trip_id: int,
         now: datetime,
         previous: TripsyData | None,
-        fresh: _Details,
-        kept: _Details,
+        fresh: dict[str, list[Any]],
+        kept: dict[str, list[Any]],
+        failures: dict[tuple[int, str], Failure],
     ) -> None:
         """Fetch one trip's legs, stays and activities, coping with each that fails.
 
         A rejected sign-in or a rate limit fails the whole poll, whichever of the
-        three requests saw it. Otherwise only the part that failed is affected:
-        after an outage it keeps the details from the last poll, and after an
-        unusable reply it is left out, so bad data doesn't freeze it forever.
-        Before the first successful poll there is nothing to keep, so an outage
-        fails the poll and setup is retried.
+        three requests saw it. Any other failure affects only its own part, which
+        shows the details fetched before it failed for ``KEEP_FAILED_DETAILS_FOR``
+        and is then left out. Before the first successful poll there is nothing to
+        show, so an outage fails the poll and setup is retried.
         """
-        legs, stays, activities = await asyncio.gather(
+        results = await asyncio.gather(
             self.client.async_get_transportations(trip_id),
             self.client.async_get_hostings(trip_id),
             self.client.async_get_activities(trip_id),
             return_exceptions=True,
         )
-        errors = [r for r in (legs, stays, activities) if isinstance(r, BaseException)]
+        errors = [r for r in results if isinstance(r, BaseException)]
         for fatal in (TripsyAuthenticationError, TripsyRateLimitError):
             for err in errors:
                 if isinstance(err, fatal):
@@ -114,68 +172,48 @@ class TripsyCoordinator(DataUpdateCoordinator[TripsyData]):
             if previous is None and isinstance(err, TripsyConnectionError):
                 raise err
 
-        kept_before = kept.count()
-        _use(
-            legs,
-            previous.transportations if previous else (),
-            trip_id,
-            fresh.transportations,
-            kept.transportations,
-        )
-        _use(stays, previous.hostings if previous else (), trip_id, fresh.hostings, kept.hostings)
-        _use(
-            activities,
-            previous.activities if previous else (),
-            trip_id,
-            fresh.activities,
-            kept.activities,
-        )
-
-        if not errors:
-            if self.failing_since.pop(trip_id, None) is not None:
-                LOGGER.info("Trip %s updates from Tripsy again", trip_id)
-            return
-        outcome = (
-            "keeping the details from an earlier poll"
-            if kept.count() > kept_before
-            else "leaving out the details that failed"
-        )
-        first_failure = trip_id not in self.failing_since
-        self.failing_since.setdefault(trip_id, now)
-        LOGGER.log(
-            logging.WARNING if first_failure else logging.DEBUG,
-            "Could not update trip %s from Tripsy, %s: %s",
-            trip_id,
-            outcome,
-            "; ".join(str(err) for err in errors),
-        )
+        for kind, result in zip(KINDS, results, strict=True):
+            key = (trip_id, kind)
+            old = self.failures.get(key)
+            if not isinstance(result, BaseException):
+                fresh[kind].extend(result)
+                if old is not None:
+                    LOGGER.info("The %s of trip %s update from Tripsy again", kind, trip_id)
+                continue
+            if old is None:
+                earlier = previous.of_trip(kind, trip_id) if previous is not None else ()
+                since = now
+            else:
+                earlier, since = old.earlier, old.since
+            if not earlier:
+                outcome = NOTHING_EARLIER
+            elif now - since < KEEP_FAILED_DETAILS_FOR:
+                outcome = SHOWING
+                kept[kind].extend(earlier)
+            else:
+                outcome = EXPIRED
+            failure = Failure(since=since, error=describe(result), earlier=earlier, outcome=outcome)
+            failures[key] = failure
+            if old is None or (old.error, old.outcome) != (failure.error, failure.outcome):
+                LOGGER.warning(
+                    "Could not update the %s of trip %s from Tripsy (%s); %s",
+                    kind,
+                    trip_id,
+                    failure.error,
+                    outcome,
+                )
+            LOGGER.debug(
+                "Could not update the %s of trip %s from Tripsy: %s", kind, trip_id, result
+            )
 
 
-@dataclass
-class _Details:
-    transportations: list[Transportation] = field(default_factory=list)
-    hostings: list[Hosting] = field(default_factory=list)
-    activities: list[Activity] = field(default_factory=list)
+def _merge[T](fresh: list[T], kept: list[T]) -> tuple[T, ...]:
+    """Combine items once each by ID, preferring the first fresh copy.
 
-    def count(self) -> int:
-        return len(self.transportations) + len(self.hostings) + len(self.activities)
-
-
-def _use[T: (Transportation, Hosting, Activity)](
-    result: list[T] | BaseException,
-    earlier: Iterable[T],
-    trip_id: int,
-    fresh: list[T],
-    kept: list[T],
-) -> None:
-    """Add a fresh result, or after an outage the trip's items from the last poll."""
-    if not isinstance(result, BaseException):
-        fresh.extend(result)
-    elif isinstance(result, TripsyConnectionError):
-        kept.extend(item for item in earlier if item.trip == trip_id)
-
-
-def _merge[T: (Transportation, Hosting, Activity)](fresh: list[T], kept: list[T]) -> tuple[T, ...]:
-    """Combine fresh and kept items; a fresh copy wins, such as for a leg that moved trip."""
-    seen: set[int] = {item.id for item in fresh}
-    return tuple(fresh + [item for item in kept if item.id not in seen])
+    Paging can list an item twice, and a leg can move between trips mid-poll or
+    while one trip's fetch is failing.
+    """
+    by_id: dict[int, T] = {}
+    for item in (*fresh, *kept):
+        by_id.setdefault(item.id, item)  # type: ignore[attr-defined]
+    return tuple(by_id.values())

@@ -32,3 +32,6 @@ jobs:
         with:
           category: integration
           comment: false
+          # There is no icon yet: the Tripsy logo needs permission to use.
+          # Remove this once custom_components/tripsy/brand/icon.png exists.
+          ignore: brands

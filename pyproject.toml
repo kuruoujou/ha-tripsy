@@ -1,6 +1,6 @@
 [project]
 name = "ha-tripsy"
-version = "0.1.0"
+version = "0.2.0"
 description = "Home Assistant integration for Tripsy (development environment)"
 requires-python = ">=3.14.2"
 license = "MIT"

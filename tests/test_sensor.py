@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from itertools import chain, repeat
 
 import pytest
+from aiotripsy import Transportation, UserSummary
 from freezegun.api import FrozenDateTimeFactory
 from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
@@ -127,3 +129,61 @@ async def test_state_and_attributes_describe_the_same_leg(
 
     assert state_of(hass, "sensor.tripsy_next_departure") == "2026-05-31T22:30:00+00:00"
     assert attrs_of(hass, "sensor.tripsy_next_departure")["number"] == "AZ609"
+
+
+async def test_away_chains_the_boston_and_italy_trips(
+    hass: HomeAssistant, frozen_now: FrozenDateTimeFactory
+) -> None:
+    # Boston has no legs, so it lasts until midnight; the flight to Rome leaves
+    # the evening before Italy's first day, so Italy joins straight on.
+    assert state_of(hass, "binary_sensor.tripsy_away") == STATE_ON
+    assert attrs_of(hass, "binary_sensor.tripsy_away")["friendly_name"] == "Tripsy Away"
+    frozen_now.move_to("2026-06-01T04:30:00+00:00")  # 00:30 on 1 June in New York
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert state_of(hass, "binary_sensor.tripsy_away") == STATE_ON
+
+
+async def test_home_arrival_is_unknown_without_a_leg_home(hass: HomeAssistant) -> None:
+    assert state_of(hass, "sensor.tripsy_home_arrival") == STATE_UNKNOWN
+
+
+async def test_home_arrival_follows_the_leg_home_and_its_delays(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    coordinator = setup_integration.runtime_data
+    flight_home = Transportation(
+        id=503,
+        trip=42,
+        owner=UserSummary(id=1),
+        transport_number="AZ610",
+        departure_description="FCO",
+        arrival_description="JFK",
+        departure_at=datetime(2026, 6, 15, 8, 0, tzinfo=UTC),
+        arrival_at=datetime(2026, 6, 15, 17, 0, tzinfo=UTC),
+    )
+    data = coordinator.data
+    coordinator.async_set_updated_data(
+        replace(data, transportations=(*data.transportations, flight_home))
+    )
+    await hass.async_block_till_done()
+
+    assert state_of(hass, "sensor.tripsy_home_arrival") == "2026-06-15T17:00:00+00:00"
+    attrs = attrs_of(hass, "sensor.tripsy_home_arrival")
+    assert attrs["device_class"] == "timestamp"
+    assert attrs["number"] == "AZ610"
+    assert attrs["destination"] == "JFK"
+    assert attrs["trip"] == "Italy"
+
+    delayed = replace(flight_home, arrival_at=datetime(2026, 6, 15, 19, 0, tzinfo=UTC))
+    coordinator.async_set_updated_data(
+        replace(data, transportations=(*data.transportations, delayed))
+    )
+    await hass.async_block_till_done()
+
+    assert state_of(hass, "sensor.tripsy_home_arrival") == "2026-06-15T19:00:00+00:00"
+
+
+async def test_snapshot_knows_the_signed_in_account(setup_integration: MockConfigEntry) -> None:
+    assert setup_integration.runtime_data.data.account_id == 1

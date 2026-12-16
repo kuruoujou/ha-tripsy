@@ -144,6 +144,7 @@ class TripsyCoordinator(DataUpdateCoordinator[TripsyData]):
             transportations=poll.details("transportations"),
             hostings=poll.details("hostings"),
             activities=poll.details("activities"),
+            account_id=_account_id(self.config_entry.unique_id),
         )
         LOGGER.debug("Fetched %d trips and the details of %d", len(trips), len(to_sync))
         # Parts we lost access to don't count: polling them every few minutes
@@ -238,6 +239,11 @@ class TripsyCoordinator(DataUpdateCoordinator[TripsyData]):
                 (kind, trip_id, failure.error, outcome.value),
             )
         )
+
+
+def _account_id(unique_id: str | None) -> int | None:
+    """Return the Tripsy user ID the entry was set up with (its unique ID)."""
+    return int(unique_id) if unique_id is not None and unique_id.isdigit() else None
 
 
 def _merge[T: _HasId](fresh: list[T], kept: list[T]) -> tuple[T, ...]:

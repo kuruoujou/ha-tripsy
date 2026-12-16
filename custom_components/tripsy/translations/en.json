@@ -40,6 +40,9 @@
       },
       "departure_today": {
         "name": "Departure today"
+      },
+      "away": {
+        "name": "Away"
       }
     },
     "sensor": {
@@ -57,6 +60,9 @@
       },
       "current_stay": {
         "name": "Current stay"
+      },
+      "home_arrival": {
+        "name": "Home arrival"
       }
     }
   }

@@ -5,13 +5,15 @@ from __future__ import annotations
 from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from aiotripsy import Hosting, Transportation, Trip
+from aiotripsy import Hosting, Transportation, Trip, UserSummary
 
 from custom_components.tripsy.itinerary import (
     TripsyData,
+    away,
     current_stay,
     current_trip,
     departure_today,
+    home_arrival,
     known_legs_and_stays,
     next_arrival,
     next_departure,
@@ -41,12 +43,14 @@ def data(
     trips: list[Trip] | None = None,
     legs: list[Transportation] | None = None,
     stays: list[Hosting] | None = None,
+    account_id: int | None = None,
 ) -> TripsyData:
     return TripsyData(
         trips={t.id: t for t in trips or []},
         transportations=tuple(legs or ()),
         hostings=tuple(stays or ()),
         activities=(),
+        account_id=account_id,
     )
 
 
@@ -321,3 +325,151 @@ def test_remembered_leg_departing_soon_polls_fast() -> None:
     assert next_poll_interval(data([current]), NOW, remembered=[soon]) == timedelta(minutes=5)
     hidden = leg(2, NOW + timedelta(hours=2), NOW + timedelta(hours=4), hidden=True)
     assert next_poll_interval(data([current]), NOW, remembered=[hidden]) == timedelta(minutes=30)
+
+
+# --- away and home arrival ----------------------------------------------------
+
+
+def ny(day: int, hour: int = 0, minute: int = 0, month: int = 6) -> datetime:
+    return datetime(2026, month, day, hour, minute, tzinfo=NY)
+
+
+def owned(
+    leg_id: int, trip_id: int, dep: datetime, arr: datetime, owner: int = 1
+) -> Transportation:
+    return Transportation(
+        id=leg_id, trip=trip_id, departure_at=dep, arrival_at=arr, owner=UserSummary(id=owner)
+    )
+
+
+# Trip 1 is 1-5 June: out at 08:00 on the 1st, home at 18:00 on the 5th.
+JUNE = trip(1, date(2026, 6, 1), date(2026, 6, 5))
+OUT = owned(1, 1, ny(1, 8), ny(1, 11))
+HOME = owned(2, 1, ny(5, 15), ny(5, 18))
+
+
+def test_away_from_the_first_departure_to_the_flight_home() -> None:
+    snapshot = data([JUNE], [OUT, HOME], account_id=1)
+
+    assert away(snapshot, ny(1, 7, 59)) is False
+    assert away(snapshot, ny(1, 8)) is True
+    assert away(snapshot, ny(5, 17, 59)) is True
+    assert away(snapshot, ny(5, 18)) is False
+
+
+def test_home_arrival_is_the_last_leg_landing_on_the_last_day() -> None:
+    connection = owned(3, 1, ny(5, 9), ny(5, 13))
+
+    assert home_arrival(data([JUNE], [OUT, HOME, connection], account_id=1), NOW) == HOME
+
+
+def test_home_arrival_is_the_current_trips_while_away() -> None:
+    later = trip(2, date(2026, 6, 20), date(2026, 6, 22))
+    later_home = owned(3, 2, ny(22, 9), ny(22, 12))
+    snapshot = data([JUNE, later], [OUT, HOME, later_home], account_id=1)
+
+    assert home_arrival(snapshot, ny(3)) == HOME
+    assert home_arrival(snapshot, ny(10)) == later_home
+    assert home_arrival(snapshot, ny(23)) is None
+
+
+def test_a_trip_without_legs_is_away_for_all_of_its_days() -> None:
+    road_trip = data([JUNE], account_id=1)
+
+    assert away(road_trip, ny(31, 23, 59, month=5)) is False
+    assert away(road_trip, ny(1)) is True
+    assert away(road_trip, ny(5, 23, 59)) is True
+    assert away(road_trip, ny(6)) is False
+    assert home_arrival(road_trip, NOW) is None
+
+
+def test_without_a_leg_on_the_first_day_away_starts_at_midnight() -> None:
+    # A road trip there, then a flight back.
+    snapshot = data([JUNE], [HOME], account_id=1)
+
+    assert away(snapshot, ny(1)) is True
+    assert away(snapshot, ny(5, 18)) is False
+
+
+def test_without_a_leg_home_away_ends_after_the_last_day() -> None:
+    # Only the way out is logged, so there is no flight home to time.
+    snapshot = data([JUNE], [OUT], account_id=1)
+
+    assert away(snapshot, ny(5, 23, 59)) is True
+    assert away(snapshot, ny(6)) is False
+    assert home_arrival(snapshot, NOW) is None
+
+
+def test_the_way_out_of_a_day_trip_is_not_the_way_home() -> None:
+    day_trip = trip(1, date(2026, 6, 1), date(2026, 6, 1))
+    train = owned(1, 1, ny(1, 8), ny(1, 10))
+
+    assert home_arrival(data([day_trip], [train], account_id=1), NOW) is None
+    assert away(data([day_trip], [train], account_id=1), ny(1, 23)) is True
+
+
+def test_red_eyes_either_side_of_the_trip_count() -> None:
+    evening_before = owned(1, 1, ny(31, 21, month=5), ny(1, 6))
+    landing_next_day = owned(2, 1, ny(5, 22), ny(6, 6))
+    snapshot = data([JUNE], [evening_before, landing_next_day], account_id=1)
+
+    assert away(snapshot, ny(31, 21, month=5)) is True
+    assert away(snapshot, ny(6, 5)) is True
+    assert away(snapshot, ny(6, 6)) is False
+    assert home_arrival(snapshot, NOW) == landing_next_day
+
+
+def test_legs_far_outside_the_trip_do_not_stretch_it() -> None:
+    # A typo, such as the wrong year, must not keep anyone away for months.
+    typo_out = owned(1, 1, ny(1, 8, month=1), ny(1, 11, month=1))
+    typo_home = owned(2, 1, ny(5, 15, month=9), ny(5, 18, month=9))
+    snapshot = data([JUNE], [typo_out, typo_home], account_id=1)
+
+    assert away(snapshot, ny(31, 23, month=5)) is False
+    assert away(snapshot, ny(6)) is False
+    assert home_arrival(snapshot, NOW) is None
+
+
+def test_back_to_back_trips_are_one_time_away() -> None:
+    # Long Beach logs only the flight there; the next trip starts by flying on.
+    long_beach = trip(1, date(2026, 6, 1), date(2026, 6, 3))
+    there = owned(1, 1, ny(1, 8), ny(1, 14))
+    onward_trip = trip(2, date(2026, 6, 3), date(2026, 6, 8))
+    onward = owned(2, 2, ny(3, 15), ny(3, 20))
+    back = owned(3, 2, ny(8, 10), ny(8, 13))
+    snapshot = data([long_beach, onward_trip], [there, onward, back], account_id=1)
+
+    for moment in (ny(1, 8), ny(3, 12), ny(3, 23, 59), ny(4), ny(8, 12)):
+        assert away(snapshot, moment) is True, moment
+    assert away(snapshot, ny(8, 13)) is False
+    assert home_arrival(snapshot, ny(2)) == back
+
+
+def test_only_the_accounts_own_legs_count_when_it_has_some() -> None:
+    # On a shared trip the companion flies from elsewhere, earlier and later.
+    companion_out = owned(3, 1, ny(31, 22, month=5), ny(1, 2), owner=2)
+    companion_home = owned(4, 1, ny(5, 20), ny(5, 23), owner=2)
+    snapshot = data([JUNE], [OUT, HOME, companion_out, companion_home], account_id=1)
+
+    assert away(snapshot, ny(1, 7)) is False
+    assert away(snapshot, ny(5, 19)) is False
+    assert home_arrival(snapshot, NOW) == HOME
+
+
+def test_a_companions_legs_count_on_a_trip_where_the_account_has_none() -> None:
+    # Travelling together, with one of them logging the flights for both.
+    snapshot = data([JUNE], [OUT, HOME], account_id=2)
+
+    assert away(snapshot, ny(1, 7)) is False
+    assert away(snapshot, ny(1, 8)) is True
+    assert home_arrival(snapshot, NOW) == HOME
+
+
+def test_hidden_legs_and_trips_do_not_count_for_away() -> None:
+    hidden_home = Transportation(
+        id=3, trip=1, departure_at=ny(5, 15), arrival_at=ny(5, 18), hidden=True
+    )
+    hidden_trip = trip(1, date(2026, 6, 1), date(2026, 6, 5), hidden=True)
+
+    assert home_arrival(data([JUNE], [OUT, hidden_home]), NOW) is None
+    assert away(data([hidden_trip], [OUT, HOME]), ny(3)) is False

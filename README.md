@@ -8,7 +8,7 @@ Brings your [Tripsy](https://tripsy.app) itinerary into Home Assistant as a cale
 
 | Entity | State | Useful attributes |
 | --- | --- | --- |
-| `calendar.tripsy` | On during an event | Trips (all-day), flights and other legs, stays, activities |
+| `calendar.tripsy_itinerary` | On during an event | Trips (all-day), flights and other legs, stays, activities |
 | `binary_sensor.tripsy_traveling` | On on any day of a trip | |
 | `binary_sensor.tripsy_departure_today` | On if a leg departs today | |
 | `sensor.tripsy_current_trip` | Trip name | `start_date`, `end_date`, `timezone` |

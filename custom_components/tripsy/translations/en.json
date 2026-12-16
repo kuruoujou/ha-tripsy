@@ -29,6 +29,11 @@
     }
   },
   "entity": {
+    "calendar": {
+      "itinerary": {
+        "name": "Itinerary"
+      }
+    },
     "binary_sensor": {
       "traveling": {
         "name": "Traveling"

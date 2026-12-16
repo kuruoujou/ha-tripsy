@@ -122,7 +122,7 @@ async def async_setup_entry(
 class TripsyCalendar(TripsyEntity, CalendarEntity):
     """The account's itinerary as a calendar."""
 
-    _attr_name = None
+    _attr_translation_key = "itinerary"
 
     def __init__(self, coordinator: TripsyCoordinator) -> None:
         """Create the calendar."""

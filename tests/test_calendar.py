@@ -10,7 +10,7 @@ from homeassistant.core import HomeAssistant
 
 pytestmark = pytest.mark.usefixtures("setup_integration")
 
-ENTITY_ID = "calendar.tripsy"
+ENTITY_ID = "calendar.tripsy_itinerary"
 
 
 async def get_events(hass: HomeAssistant, start: str, end: str) -> dict[str, dict[str, Any]]:
@@ -33,6 +33,13 @@ async def test_state_is_on_during_a_trip(hass: HomeAssistant) -> None:
     assert state is not None
     assert state.state == STATE_ON
     assert state.attributes["message"] == "Boston"
+
+
+async def test_calendar_is_named_itinerary(hass: HomeAssistant) -> None:
+    state = hass.states.get(ENTITY_ID)
+
+    assert state is not None
+    assert state.attributes["friendly_name"] == "Tripsy Itinerary"
 
 
 async def test_trips_are_all_day_events_including_their_last_day(hass: HomeAssistant) -> None:

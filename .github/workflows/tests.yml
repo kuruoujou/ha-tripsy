@@ -17,30 +17,12 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
           persist-credentials: false
-      # pyproject.toml points at a sibling checkout of aiotripsy for local
-      # development. Here that checkout is the release the manifest requires,
-      # so the tests run against what Home Assistant installs from PyPI.
-      - name: Find the aiotripsy release the manifest requires
-        id: aiotripsy
-        run: |
-          version="$(jq -er '.requirements[] | select(startswith("aiotripsy==")) | ltrimstr("aiotripsy==")' custom_components/tripsy/manifest.json)"
-          if ! [[ "$version" =~ ^[0-9]+(\.[0-9]+)*$ ]]; then
-            echo "::error::The manifest's aiotripsy requirement is not an exact release"
-            exit 1
-          fi
-          echo "tag=v$version" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
-        with:
-          repository: kuruoujou/aiotripsy
-          ref: ${{ steps.aiotripsy.outputs.tag }}
-          path: aiotripsy
-          persist-credentials: false
-      - run: mv aiotripsy ../aiotripsy
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
       - run: uv python install 3.14
       - name: Use the newest dependencies on the weekly run
         # Pushes test the lockfile's pins. New installs get the newest releases,
         # so the weekly run upgrades everything and checks that still works.
+        # pyproject.toml's exclude-newer keeps out releases under a week old.
         if: github.event_name == 'schedule'
         run: uv lock --upgrade
       - run: uv sync --locked

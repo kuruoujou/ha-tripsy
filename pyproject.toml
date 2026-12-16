@@ -7,7 +7,7 @@ license = "MIT"
 
 [dependency-groups]
 dev = [
-    "aiotripsy",
+    "aiotripsy==0.1.0",  # keep equal to the manifest; tests/test_manifest.py checks
     "pytest-homeassistant-custom-component",
     "ruff",
     "mypy",
@@ -15,9 +15,9 @@ dev = [
 
 [tool.uv]
 package = false
-
-[tool.uv.sources]
-aiotripsy = { path = "../aiotripsy", editable = true }
+# Skip releases younger than a week: most malicious ones are pulled by then.
+exclude-newer = "1 week"
+exclude-newer-package = { aiotripsy = false }
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

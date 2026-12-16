@@ -49,9 +49,11 @@ There are no client IDs or API keys to set up. On the first sign-in, your Home A
 ## Development
 
 ```bash
-uv sync          # needs ../aiotripsy until it is published on PyPI
+uv sync
 uv run pytest
 uv run ruff check . && uv run mypy custom_components tests
 ```
+
+To try unreleased aiotripsy changes from a checkout next to this one, run `uv run --with-editable ../aiotripsy pytest`.
 
 The API client lives in [aiotripsy](https://github.com/kuruoujou/aiotripsy).

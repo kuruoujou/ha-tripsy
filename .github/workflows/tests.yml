@@ -3,6 +3,9 @@ name: Tests
 on:
   push:
   pull_request:
+  schedule:
+    # Weekly, with the newest dependencies: see "Use the newest dependencies".
+    - cron: "0 6 * * 1"
 
 permissions:
   contents: read
@@ -35,8 +38,20 @@ jobs:
       - run: mv aiotripsy ../aiotripsy
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
       - run: uv python install 3.14
+      - name: Use the newest dependencies on the weekly run
+        # Pushes test the lockfile's pins. New installs get the newest releases,
+        # so the weekly run upgrades everything and checks that still works.
+        if: github.event_name == 'schedule'
+        run: uv lock --upgrade
       - run: uv sync --locked
-      - run: uv run ruff format --check .
-      - run: uv run ruff check .
-      - run: uv run mypy custom_components tests
+      - name: uv run ruff format --check .
+        # Newer linters add rules; that is not breakage, so skip on the weekly run.
+        if: github.event_name != 'schedule'
+        run: uv run ruff format --check .
+      - name: uv run ruff check .
+        if: github.event_name != 'schedule'
+        run: uv run ruff check .
+      - name: uv run mypy custom_components tests
+        if: github.event_name != 'schedule'
+        run: uv run mypy custom_components tests
       - run: uv run pytest --cov=custom_components/tripsy --cov-fail-under=95

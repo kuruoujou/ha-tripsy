@@ -48,6 +48,8 @@ async def test_next_departure_is_a_timestamp_with_flight_details(hass: HomeAssis
     assert attrs["gate"] == "B22"
     assert attrs["seat"] == "23A"
     assert attrs["trip"] == "Italy"
+    # Tripsy sends an empty name for most flights.
+    assert attrs["name"] is None
 
 
 async def test_next_arrival_uses_arrival_terminal_and_gate(hass: HomeAssistant) -> None:

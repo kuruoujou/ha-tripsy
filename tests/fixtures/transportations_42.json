@@ -4,7 +4,7 @@
   "previous": null,
   "results": [
     {
-      "id": 501, "trip": 42, "hidden": false, "name": "Flight to Rome", "transportation_type": "airplane",
+      "id": 501, "trip": 42, "hidden": false, "name": "", "transportation_type": "airplane",
       "company": "ITA Airways", "transport_number": "AZ609", "seat_number": "23A",
       "departure_description": "JFK", "departure_at": "2026-05-31T22:30:00Z", "departure_timezone": "America/New_York",
       "departure_terminal": "1", "departure_gate": "B22",

@@ -165,5 +165,9 @@ class TripsySensor(TripsyEntity, SensorEntity):
             self._attr_native_value = None
             self._attr_extra_state_attributes = {}
             return
-        self._attr_native_value = self.entity_description.value_fn(item)
-        self._attr_extra_state_attributes = self.entity_description.attrs_fn(data, item)
+        # Tripsy sends "" for blank fields, such as the name of most flights.
+        self._attr_native_value = self.entity_description.value_fn(item) or None
+        self._attr_extra_state_attributes = {
+            key: None if value == "" else value
+            for key, value in self.entity_description.attrs_fn(data, item).items()
+        }

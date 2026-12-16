@@ -7,7 +7,7 @@ so calendar-day questions ("is the trip today?") follow the user's local day.
 from __future__ import annotations
 
 from collections.abc import Collection, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta, tzinfo
 from typing import Any, Literal
 
@@ -30,7 +30,7 @@ SLOW_POLL = timedelta(hours=1)
 FAST_POLL_WINDOW = timedelta(hours=24)
 # How many local days outside a trip's dates a leg can still start or end it, such
 # as a red-eye home landing the day after the last day. Legs further out, such as
-# one with a typo in the year, don't stretch the time away.
+# one with a typo in the year, don't stretch the time traveling.
 EDGE_LEG_DAYS = 2
 
 
@@ -211,55 +211,57 @@ def known_legs_and_stays(
 
 
 @dataclass(frozen=True, kw_only=True)
-class _Away:
-    """A stretch of time away on one or more trips."""
+class _Travel:
+    """A stretch of time traveling, on one or more trips."""
 
     start: datetime
     end: datetime
-    home_leg: Transportation | None  # the leg whose arrival ends it, if one does
+    leg_out: Transportation | None  # the leg whose departure starts it, if one does
+    leg_home: Transportation | None  # the leg whose arrival ends it, if one does
 
 
-def away(data: TripsyData, now: datetime) -> bool:
-    """Return True while away on a trip, from the way out to the way home."""
-    stretch = _current_or_next_away(data, now)
-    return stretch is not None and stretch.start <= now
+def traveling(data: TripsyData, now: datetime) -> bool:
+    """Return True while traveling, from the leg out to the leg home."""
+    return any(travel.start <= now < travel.end for travel in _travels(data, now.tzinfo))
+
+
+def home_departure(data: TripsyData, now: datetime) -> Transportation | None:
+    """Return the leg out of the next stretch of traveling still to start."""
+    travel = next((t for t in _travels(data, now.tzinfo) if now < t.start), None)
+    return travel.leg_out if travel is not None else None
 
 
 def home_arrival(data: TripsyData, now: datetime) -> Transportation | None:
-    """Return the leg home from the current time away, or else the next one."""
-    stretch = _current_or_next_away(data, now)
-    return stretch.home_leg if stretch is not None else None
+    """Return the leg home of the next stretch of traveling still to end."""
+    travel = next((t for t in _travels(data, now.tzinfo) if now < t.end), None)
+    return travel.leg_home if travel is not None else None
 
 
-def _current_or_next_away(data: TripsyData, now: datetime) -> _Away | None:
-    return next((s for s in _times_away(data, now.tzinfo) if now < s.end), None)
-
-
-def _times_away(data: TripsyData, tz: tzinfo | None) -> list[_Away]:
-    """Return each trip's time away in order, joining any that overlap or touch.
+def _travels(data: TripsyData, tz: tzinfo | None) -> list[_Travel]:
+    """Return each trip's time traveling in order, joining any that overlap or touch.
 
     Back-to-back trips, such as one that ends by flying on to the next, are one
-    time away, so its leg home is the last trip's.
+    stretch, so its leg out is the first trip's and its leg home the last trip's.
     """
     legs_by_trip: dict[int, list[Transportation]] = {}
     for leg in _visible_legs(data.transportations):
         if leg.trip is not None:
             legs_by_trip.setdefault(leg.trip, []).append(leg)
-    stretches = sorted(
+    travels = sorted(
         (
-            _trip_away(_own_legs(legs_by_trip.get(t.id, []), data.account_id), start, end, tz)
+            _trip_travel(_own_legs(legs_by_trip.get(t.id, []), data.account_id), start, end, tz)
             for t, start, end in _dated(data.trips.values())
         ),
-        key=lambda s: s.start,
+        key=lambda travel: travel.start,
     )
-    joined: list[_Away] = []
-    for stretch in stretches:
-        if joined and stretch.start <= joined[-1].end:
+    joined: list[_Travel] = []
+    for travel in travels:
+        if joined and travel.start <= joined[-1].end:
             last = joined[-1]
-            if stretch.end > last.end:
-                joined[-1] = _Away(start=last.start, end=stretch.end, home_leg=stretch.home_leg)
+            if travel.end > last.end:
+                joined[-1] = replace(last, end=travel.end, leg_home=travel.leg_home)
             continue
-        joined.append(stretch)
+        joined.append(travel)
     return joined
 
 
@@ -273,8 +275,8 @@ def _own_legs(legs: list[Transportation], account_id: int | None) -> list[Transp
     return own or legs
 
 
-def _trip_away(legs: list[Transportation], start: date, end: date, tz: tzinfo | None) -> _Away:
-    """Return the time away on one trip.
+def _trip_travel(legs: list[Transportation], start: date, end: date, tz: tzinfo | None) -> _Travel:
+    """Return the time traveling on one trip.
 
     It starts at the first leg leaving on or shortly before the first day, or
     else at midnight on that day. It ends when the last leg arriving on or
@@ -309,10 +311,11 @@ def _trip_away(legs: list[Transportation], start: date, end: date, tz: tzinfo | 
         key=lambda leg: (leg.arrival_at, leg.id),
         default=None,
     )
-    return _Away(
+    return _Travel(
         start=out.departure_at if out is not None and out.departure_at else midnight(start),
         end=home.arrival_at
         if home is not None and home.arrival_at
         else midnight(end + timedelta(days=1)),
-        home_leg=home,
+        leg_out=out,
+        leg_home=home,
     )

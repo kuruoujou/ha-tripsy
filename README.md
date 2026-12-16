@@ -9,17 +9,23 @@ Brings your [Tripsy](https://tripsy.app) itinerary into Home Assistant as a cale
 | Entity | State | Useful attributes |
 | --- | --- | --- |
 | `calendar.tripsy_itinerary` | On during an event | Trips (all-day), flights and other legs, stays, activities |
-| `binary_sensor.tripsy_traveling` | On on any day of a trip | |
+| `binary_sensor.tripsy_traveling` | On from leaving on a trip until getting back | |
 | `binary_sensor.tripsy_departure_today` | On if a leg departs today | |
-| `binary_sensor.tripsy_away` | On from leaving on a trip until getting back | |
 | `sensor.tripsy_current_trip` | Trip name | `start_date`, `end_date`, `timezone` |
 | `sensor.tripsy_next_trip` | Trip name | `start_date`, `end_date`, `timezone` |
 | `sensor.tripsy_next_departure` | Departure time | `name`, `type`, `number`, `carrier`, `origin`, `destination`, `terminal`, `gate`, `seat`, `local_time`, `arrival`, `trip` |
 | `sensor.tripsy_next_arrival` | Arrival time | `name`, `type`, `number`, `carrier`, `origin`, `destination`, `terminal`, `gate`, `local_time`, `trip` |
 | `sensor.tripsy_current_stay` | Hotel or rental name | `check_in`, `check_out`, `address`, `trip` |
+| `sensor.tripsy_home_departure` | When the leg out departs | as for `next_departure` |
 | `sensor.tripsy_home_arrival` | When the leg home arrives | as for `next_arrival` |
 
-**Away and home arrival.** Unlike `traveling`, `away` follows your legs on a trip's first and last days, so an errand on the morning of an evening flight doesn't count as away. It turns on when the first leg of the trip departs, on or up to two days before its first day, or at midnight if no leg leaves then, as on a road trip. It turns off when the leg home arrives: the last leg landing on or up to two days after the trip's last day. Without such a leg, it turns off at midnight after the last day. Trips that overlap or touch, such as one that ends by flying on to the next, count as one time away. `home_arrival` is the arrival time of that leg home, for the time away now or else the next one, and moves with delays. It's unknown when the time away has no leg home, such as when only the way there is logged. On a trip shared with someone, only your own legs count, unless all the legs are theirs, as when one of you logs the flights for both.
+**Traveling, home departure and home arrival.** These follow your legs on a trip's first and last days, so an errand on the morning of an evening flight doesn't count as traveling.
+
+- The leg out is the first leg departing on, or up to two days before, the trip's first day. `traveling` turns on when it departs, or at midnight starting the first day if there is none, as on a road trip.
+- The leg home is the last leg arriving on, or up to two days after, the trip's last day, such as a red-eye. `traveling` turns off when it arrives, or at midnight after the last day if there is none.
+- Trips that overlap or touch, such as one that ends by flying on to the next, count as one stretch of traveling: the leg out is the first trip's and the leg home the last trip's.
+- `home_departure` is when the leg out of the next stretch still to start departs. `home_arrival` is when the leg home of the next stretch still to end arrives. Both move with delays, and each is unknown when that stretch has no such leg, such as when only the way there is logged.
+- On a trip shared with someone, only your own legs count, unless all the legs are theirs, as when one of you logs the flights for both. A trip shared with you that you aren't on still counts as traveling.
 
 "Today" means the local day in Home Assistant's time zone. The calendar shows every dated trip. Legs, stays and activities appear for trips that overlap the period from two days ago to 60 days ahead, and for up to a week after it ends, any trip with a leg or stay still under way.
 

@@ -131,18 +131,57 @@ async def test_state_and_attributes_describe_the_same_leg(
     assert attrs_of(hass, "sensor.tripsy_next_departure")["number"] == "AZ609"
 
 
-async def test_away_chains_the_boston_and_italy_trips(
+async def test_traveling_chains_the_boston_and_italy_trips(
     hass: HomeAssistant, frozen_now: FrozenDateTimeFactory
 ) -> None:
     # Boston has no legs, so it lasts until midnight; the flight to Rome leaves
     # the evening before Italy's first day, so Italy joins straight on.
-    assert state_of(hass, "binary_sensor.tripsy_away") == STATE_ON
-    assert attrs_of(hass, "binary_sensor.tripsy_away")["friendly_name"] == "Tripsy Away"
+    assert state_of(hass, "binary_sensor.tripsy_traveling") == STATE_ON
     frozen_now.move_to("2026-06-01T04:30:00+00:00")  # 00:30 on 1 June in New York
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
 
-    assert state_of(hass, "binary_sensor.tripsy_away") == STATE_ON
+    assert state_of(hass, "binary_sensor.tripsy_traveling") == STATE_ON
+
+
+async def test_traveling_ends_at_midnight_after_a_trip_without_a_leg_home(
+    hass: HomeAssistant, frozen_now: FrozenDateTimeFactory
+) -> None:
+    frozen_now.move_to("2026-06-16T04:00:00+00:00")  # midnight after Italy in New York
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    assert state_of(hass, "binary_sensor.tripsy_traveling") == STATE_OFF
+
+
+async def test_there_is_no_separate_away_sensor(hass: HomeAssistant) -> None:
+    assert hass.states.get("binary_sensor.tripsy_away") is None
+
+
+async def test_home_departure_is_the_flight_out(hass: HomeAssistant) -> None:
+    # Boston has no leg out, but it has started; the flight to Rome leaves
+    # tonight as part of the same time traveling, so nothing is still to leave.
+    assert state_of(hass, "sensor.tripsy_home_departure") == STATE_UNKNOWN
+
+
+async def test_home_departure_is_a_timestamp_with_flight_details(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    coordinator = setup_integration.runtime_data
+    data = coordinator.data
+    # Drop Boston so Italy, which starts with the flight to Rome, is next.
+    coordinator.async_set_updated_data(
+        replace(data, trips={k: v for k, v in data.trips.items() if k != 41})
+    )
+    await hass.async_block_till_done()
+
+    assert state_of(hass, "sensor.tripsy_home_departure") == "2026-05-31T22:30:00+00:00"
+    attrs = attrs_of(hass, "sensor.tripsy_home_departure")
+    assert attrs["device_class"] == "timestamp"
+    assert attrs["friendly_name"] == "Tripsy Home departure"
+    assert attrs["number"] == "AZ609"
+    assert attrs["seat"] == "23A"
+    assert attrs["trip"] == "Italy"
 
 
 async def test_home_arrival_is_unknown_without_a_leg_home(hass: HomeAssistant) -> None:
@@ -172,6 +211,7 @@ async def test_home_arrival_follows_the_leg_home_and_its_delays(
     assert state_of(hass, "sensor.tripsy_home_arrival") == "2026-06-15T17:00:00+00:00"
     attrs = attrs_of(hass, "sensor.tripsy_home_arrival")
     assert attrs["device_class"] == "timestamp"
+    assert attrs["friendly_name"] == "Tripsy Home arrival"
     assert attrs["number"] == "AZ610"
     assert attrs["destination"] == "JFK"
     assert attrs["trip"] == "Italy"

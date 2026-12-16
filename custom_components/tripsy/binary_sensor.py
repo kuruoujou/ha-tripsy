@@ -16,7 +16,7 @@ from homeassistant.util import dt as dt_util
 
 from .coordinator import TripsyConfigEntry, TripsyCoordinator
 from .entity import TripsyEntity
-from .itinerary import TripsyData, away, current_trip, departure_today
+from .itinerary import TripsyData, departure_today, traveling
 
 PARALLEL_UPDATES = 0
 
@@ -32,17 +32,12 @@ BINARY_SENSORS: tuple[TripsyBinarySensorDescription, ...] = (
     TripsyBinarySensorDescription(
         key="traveling",
         translation_key="traveling",
-        is_on_fn=lambda data, now: current_trip(data, now) is not None,
+        is_on_fn=traveling,
     ),
     TripsyBinarySensorDescription(
         key="departure_today",
         translation_key="departure_today",
         is_on_fn=departure_today,
-    ),
-    TripsyBinarySensorDescription(
-        key="away",
-        translation_key="away",
-        is_on_fn=away,
     ),
 )
 

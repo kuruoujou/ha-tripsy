@@ -24,6 +24,7 @@ from .itinerary import (
     current_stay,
     current_trip,
     home_arrival,
+    home_departure,
     next_arrival,
     next_departure,
     next_trip,
@@ -132,6 +133,14 @@ SENSORS: tuple[TripsySensorDescription[Any], ...] = (
         item_fn=current_stay,
         value_fn=lambda stay: stay.name,
         attrs_fn=_stay_attrs,
+    ),
+    TripsySensorDescription[Transportation](
+        key="home_departure",
+        translation_key="home_departure",
+        device_class=SensorDeviceClass.TIMESTAMP,
+        item_fn=home_departure,
+        value_fn=lambda leg: leg.departure_at,
+        attrs_fn=_departure_attrs,
     ),
     TripsySensorDescription[Transportation](
         key="home_arrival",

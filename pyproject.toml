@@ -1,13 +1,13 @@
 [project]
 name = "ha-tripsy"
-version = "0.2.0"
+version = "0.2.1"
 description = "Home Assistant integration for Tripsy (development environment)"
 requires-python = ">=3.14.2"
 license = "MIT"
 
 [dependency-groups]
 dev = [
-    "aiotripsy==0.1.0",  # keep equal to the manifest; tests/test_manifest.py checks
+    "aiotripsy==0.2.0",  # keep equal to the manifest; tests/test_manifest.py checks
     "pytest-homeassistant-custom-component",
     "ruff",
     "mypy",

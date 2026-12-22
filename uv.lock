@@ -238,16 +238,16 @@ wheels = [
 
 [[package]]
 name = "aiotripsy"
-version = "0.1.0"
+version = "0.2.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "aiohttp" },
     { name = "mashumaro" },
     { name = "yarl" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/43/b7/c47f279d2b0ada55394acc5f1791af0eec3d0e25ce4d75e444604b208c8f/aiotripsy-0.1.0.tar.gz", hash = "sha256:d7ba63ea31d51d4da89871b38f25b8b2428c13b62168a8122f97ab1305417dc2", size = 130842, upload-time = "2026-12-15T07:11:33.835Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/d8/df/af8df09b9b04554bb63e8d2ffd74947ec5d362f70161a8eec7dd389d61de/aiotripsy-0.2.0.tar.gz", hash = "sha256:a92e0aef6ce4d281a36dffde50b64ac200a18c9ea92229c024e6bbc0d1b5cfbf", size = 132679, upload-time = "2026-12-22T06:54:04.536Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/a0/6e/b3f47eeb0765d95b7b2ba3a809d8ee95f7cfeaab2ab61907dad7b8a156f5/aiotripsy-0.1.0-py3-none-any.whl", hash = "sha256:9b368da988ee2d1a176eaf4472d4fc2d42c3b49d29c975206b5fef55981a4ef0", size = 32188, upload-time = "2026-12-15T07:11:32.731Z" },
+    { url = "https://files.pythonhosted.org/packages/71/04/c5be3ab4c3c92257384a3a816ab504deab2dab95224530e97e7e610e23ff/aiotripsy-0.2.0-py3-none-any.whl", hash = "sha256:8172f861339b1a7d4912da264a4fc72a7c409ead0232504b2af1d3968bd2f002", size = 32520, upload-time = "2026-12-22T06:54:03.505Z" },
 ]
 
 [[package]]
@@ -1216,7 +1216,7 @@ wheels = [
 
 [[package]]
 name = "ha-tripsy"
-version = "0.2.0"
+version = "0.2.1"
 source = { virtual = "." }
 
 [package.dev-dependencies]
@@ -1231,7 +1231,7 @@ dev = [
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "aiotripsy", specifier = "==0.1.0" },
+    { name = "aiotripsy", specifier = "==0.2.0" },
     { name = "mypy" },
     { name = "pytest-homeassistant-custom-component" },
     { name = "ruff" },

@@ -549,3 +549,30 @@ def test_legs_assigned_to_others_are_not_borrowed_when_the_account_has_none() ->
 
     assert home_departure(snapshot, ny(31, month=5)) is None
     assert home_arrival(snapshot, NOW) == unassigned
+
+
+def guest(user_id: int, *, travelling: bool) -> dict[str, object]:
+    return {"id": user_id, "permissions": {"is_travelling": travelling}}
+
+
+def test_a_trip_the_account_is_not_travelling_on_does_not_count() -> None:
+    # Shared so the account can follow along, but only the companion is going.
+    following = trip(
+        1,
+        date(2026, 6, 1),
+        date(2026, 6, 5),
+        guests=[guest(2, travelling=True), guest(1, travelling=False)],
+    )
+    snapshot = data([following], [OUT, HOME], account_id=1)
+
+    assert traveling(snapshot, ny(3)) is False
+    assert home_departure(snapshot, NOW) is None
+    assert home_arrival(snapshot, NOW) is None
+
+
+def test_a_trip_counts_when_the_account_is_travelling_or_not_listed() -> None:
+    going = trip(1, date(2026, 6, 1), date(2026, 6, 5), guests=[guest(1, travelling=True)])
+    unlisted = trip(1, date(2026, 6, 1), date(2026, 6, 5), guests=[guest(2, travelling=False)])
+
+    assert traveling(data([going], account_id=1), ny(3)) is True
+    assert traveling(data([unlisted], account_id=1), ny(3)) is True

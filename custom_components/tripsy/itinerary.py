@@ -240,6 +240,8 @@ def home_arrival(data: TripsyData, now: datetime) -> Transportation | None:
 def _travels(data: TripsyData, tz: tzinfo | None) -> list[_Travel]:
     """Return each trip's time traveling in order, joining any that overlap or touch.
 
+    Trips where the account's guest entry says it isn't travelling are left out.
+
     Back-to-back trips, such as one that ends by flying on to the next, are one
     stretch, so its leg out is the first trip's and its leg home the last trip's.
     """
@@ -251,6 +253,8 @@ def _travels(data: TripsyData, tz: tzinfo | None) -> list[_Travel]:
         (
             _trip_travel(_own_legs(legs_by_trip.get(t.id, []), data.account_id), start, end, tz)
             for t, start, end in _dated(data.trips.values())
+            # A trip shared with the account to follow along, not to go on.
+            if data.account_id is None or t.is_travelling(data.account_id) is not False
         ),
         key=lambda travel: travel.start,
     )

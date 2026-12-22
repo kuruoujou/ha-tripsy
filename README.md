@@ -25,7 +25,7 @@ Brings your [Tripsy](https://tripsy.app) itinerary into Home Assistant as a cale
 - The leg home is the last leg arriving on, or up to two days after, the trip's last day, such as a red-eye. `traveling` turns off when it arrives, or at midnight after the last day if there is none.
 - Trips that overlap or touch, such as one that ends by flying on to the next, count as one stretch of traveling: the leg out is the first trip's and the leg home the last trip's.
 - `home_departure` is when the leg out of the next stretch still to start departs. `home_arrival` is when the leg home of the next stretch still to end arrives. Both move with delays, and each is unknown when that stretch has no such leg, such as when only the way there is logged.
-- On a trip shared with someone, only your own legs count, unless all the legs are theirs, as when one of you logs the flights for both. A trip shared with you that you aren't on still counts as traveling.
+- On a trip shared with someone, only your own legs count. A leg assigned to guests in the Tripsy app is theirs, whoever logged it, so when one of you logs a flight for both, assign it to both. An unassigned leg is whoever logged it, and when you have none of your own on a trip, the unassigned legs count. A trip shared with you that you aren't on still counts as traveling.
 
 "Today" means the local day in Home Assistant's time zone. The calendar shows every dated trip. Legs, stays and activities appear for trips that overlap the period from two days ago to 60 days ahead, and for up to a week after it ends, any trip with a leg or stay still under way.
 

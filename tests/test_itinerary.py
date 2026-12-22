@@ -336,10 +336,20 @@ def ny(day: int, hour: int = 0, minute: int = 0, month: int = 6) -> datetime:
 
 
 def owned(
-    leg_id: int, trip_id: int, dep: datetime, arr: datetime, owner: int = 1
+    leg_id: int,
+    trip_id: int,
+    dep: datetime,
+    arr: datetime,
+    owner: int = 1,
+    assigned: list[int] | None = None,
 ) -> Transportation:
     return Transportation(
-        id=leg_id, trip=trip_id, departure_at=dep, arrival_at=arr, owner=UserSummary(id=owner)
+        id=leg_id,
+        trip=trip_id,
+        departure_at=dep,
+        arrival_at=arr,
+        owner=UserSummary(id=owner),
+        assigned_users=assigned or [],
     )
 
 
@@ -510,3 +520,32 @@ def test_home_departure_leaves_out_a_companions_leg() -> None:
     snapshot = data([JUNE], [OUT, HOME, companion_out], account_id=1)
 
     assert home_departure(snapshot, NOW) == OUT
+
+
+def test_a_leg_assigned_to_the_account_counts_whoever_logged_it() -> None:
+    # One of them logged the way out, the other the way home for both.
+    out = owned(1, 1, ny(1, 8), ny(1, 11), owner=1, assigned=[1])
+    home = owned(2, 1, ny(5, 15), ny(5, 18), owner=2, assigned=[1, 2])
+    snapshot = data([JUNE], [out, home], account_id=1)
+
+    assert home_arrival(snapshot, NOW) == home
+    assert traveling(snapshot, ny(5, 17)) is True
+    assert traveling(snapshot, ny(5, 18)) is False
+
+
+def test_a_leg_assigned_to_others_is_not_the_accounts_even_if_it_logged_it() -> None:
+    # Logged by the account, but for the companion, who flies home later.
+    companion_home = owned(3, 1, ny(5, 20), ny(5, 23), owner=1, assigned=[2])
+    snapshot = data([JUNE], [OUT, HOME, companion_home], account_id=1)
+
+    assert home_arrival(snapshot, NOW) == HOME
+
+
+def test_legs_assigned_to_others_are_not_borrowed_when_the_account_has_none() -> None:
+    # Only the companion is flying; the shared trip has nothing for the account.
+    theirs = owned(1, 1, ny(1, 8), ny(1, 11), owner=2, assigned=[2])
+    unassigned = owned(2, 1, ny(5, 15), ny(5, 18), owner=2)
+    snapshot = data([JUNE], [theirs, unassigned], account_id=1)
+
+    assert home_departure(snapshot, ny(31, month=5)) is None
+    assert home_arrival(snapshot, NOW) == unassigned

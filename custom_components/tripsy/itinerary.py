@@ -266,13 +266,22 @@ def _travels(data: TripsyData, tz: tzinfo | None) -> list[_Travel]:
 
 
 def _own_legs(legs: list[Transportation], account_id: int | None) -> list[Transportation]:
-    """Return the account's own legs of a trip, or all of them if it has none.
+    """Return the account's own legs of a trip.
 
     A shared trip lists a companion's legs too, such as their flight from
-    elsewhere. When only one of them logged the legs for both, those count.
+    elsewhere. A leg assigned to guests in the app belongs to those guests,
+    whoever logged it. An unassigned leg belongs to whoever logged it, and when
+    the account has no legs of its own on the trip, as when the other person
+    logged the flights for both, the unassigned legs count.
     """
-    own = [leg for leg in legs if leg.owner is None or leg.owner.id == account_id]
-    return own or legs
+    own = [leg for leg in legs if _is_own(leg, account_id)]
+    return own or [leg for leg in legs if not leg.assigned_users]
+
+
+def _is_own(leg: Transportation, account_id: int | None) -> bool:
+    if leg.assigned_users:
+        return account_id in leg.assigned_users
+    return leg.owner is None or leg.owner.id == account_id
 
 
 def _trip_travel(legs: list[Transportation], start: date, end: date, tz: tzinfo | None) -> _Travel:
